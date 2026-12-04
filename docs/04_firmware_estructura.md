@@ -175,7 +175,7 @@ uint8_t relayOnLevel();
 #define PIN_FLOAT_HIGH  10
 #define PIN_EC          A0
 #define PIN_FLOW        23
-#define PIN_RESET       22
+#define PIN_RESET       14
 
 #define RELAY_ACTIVE_LOW      1
 #define USE_FLOATS            0   // cambiar a 1 al instalar flotadores

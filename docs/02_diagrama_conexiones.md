@@ -24,7 +24,7 @@
             SCL <------->| D21                           |
                          |                               |
   [TDS OUT] ------------>| A0   (1k serie + 100nF a GND) |
-  [Reset] -------------->| D22  (a GND, pull-up interno) |
+  [Reset] -------------->| D14  (a GND, pull-up interno) |
   [Flow switch] -------->| D23  (opcional, pull-up)      |
                          +-------------------------------+
 ```

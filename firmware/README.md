@@ -46,6 +46,10 @@ Cambia `COM3` por el puerto real.
 - `SENSOR_HEIGHT_CM`, `LEVEL_LOW_CM`, `LEVEL_HIGH_CM`: mide la geometría real.
 - `FLOAT_FAULT_ACTIVE_HIGH`: `0` para contacto a GND con pull-up interno.
 
+## Pruebas por componente
+
+Antes de cargar el firmware completo, verifica cada componente con los sketchs de `tests/`: I2C, LCD, HC-SR04, DS18B20, TDS/EC, relé, buzzer/LED, flotadores/flow y botón de reset. Instrucciones y criterios en `tests/README.md`.
+
 ## Seguridad
 
 - La bomba **nunca** se alimenta desde el Arduino; el relé solo conmuta.
@@ -63,3 +67,4 @@ Cambia `COM3` por el puerto real.
 - `../docs/05_calibracion.md` — calibración.
 - `../docs/06_riesgos.md` — riesgos.
 - `../docs/07_revision_firmware.md` — compilación, correcciones y pendientes.
+- `tests/README.md` — pruebas independientes por componente y criterios de aceptación.

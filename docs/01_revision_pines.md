@@ -30,7 +30,7 @@
 | A0 | EC/TDS OUT | OK con mejoras | 1 kΩ serie + 100 nF a GND. Verificar que la salida no supere la referencia. |
 | A1 | Reserva analógica | OK | Libre; el flow switch va en D23. |
 | A2 | Reserva | OK | Libre porque el sensor es DS18B20, no NTC. |
-| D22 | Reset de falla | **Añadir** | Botón a GND con pull-up; 2 s. |
+| D14 | Switch / reset de falla | **Añadir** | Botón a GND con pull-up; 2 s. D14 = TX3: no usar Serial3. |
 | D23 | Flow switch | Opcional | Entrada digital con pull-up u opto. |
 | D24 | Segundo relé | Opcional | Relleno automático. |
 | 5V/GND | Rieles | **Corregir** | Fuente 5 V 2 A externa; masa en estrella; fusible. No alimentar todo desde el regulador del Mega. |

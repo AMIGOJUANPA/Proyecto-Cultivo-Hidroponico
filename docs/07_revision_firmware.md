@@ -111,6 +111,8 @@ Estas aclaraciones son de hardware y documentación: no cambian `config.h` ni el
 
 ## 8. Pruebas mínimas antes de conectar la bomba real
 
+Los sketchs independientes por componente están en `firmware/tests/` (I2C, LCD, HC-SR04, DS18B20, TDS/EC, relé, buzzer/LED, flotadores/flow y reset). Se compilan y cargan igual que el firmware principal; el detalle está en `firmware/tests/README.md`.
+
 1. **Medir la tensión de la bomba** en la toma y en la placa. Si es 220 V AC, detenerse y rediseñar la potencia (§5 de `02_diagrama_conexiones.md`).
 2. **Medir corriente nominal y de arranque** con la bomba conectada a su tensión real y con carga de agua.
 3. Verificar el bus D4: desconectar el módulo TDS y confirmar que la DS18B20 responde; reconectar y comprobar que sigue respondiendo sin errores. Si falla, usar una segunda sonda directa a D4.

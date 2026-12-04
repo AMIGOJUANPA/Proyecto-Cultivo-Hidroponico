@@ -2,31 +2,66 @@
 #include <Arduino.h>
 
 // ============================================================
-//  PINES
+//  MAPA DE PINES
 // ============================================================
-#define PIN_TRIG        2
-#define PIN_ECHO        3
-#define PIN_DS18B20     4
-#define PIN_RELAY       5
-#define PIN_EC_POWER    6
+// El proyecto tenia varios mapas incompatibles. El confirmado por el
+// usuario (diciembre 2026) es el MAPA 2:
+//
+//   PIN_MAP 2 -> CONFIRMADO: D52/D53 TRIG/ECHO, D4 DS18B20, D13 rele,
+//                D20/D21 LCD, A0 EC/TDS. Modulo EC alimentado de 5 V.
+//   PIN_MAP 1 -> README "final": D30/D31 TRIG/ECHO, D6 DS18B20, D2 rele.
+//   PIN_MAP 0 -> mapa antiguo: D2/D3 TRIG/ECHO, D4 DS18B20, D5 rele,
+//                D6 alimentacion del modulo EC.
+//
+// Si el cableado no coincide con el mapa elegido, un pin puede activar
+// el rele. Verifica con la bomba desconectada antes de energizar.
+#ifndef PIN_MAP
+#define PIN_MAP 2
+#endif
+
+#if PIN_MAP == 2
+  #define PIN_TRIG        52
+  #define PIN_ECHO        53
+  #define PIN_DS18B20     4
+  #define PIN_RELAY       13
+  #define PIN_RESET       14   // switch / boton de reset. D14 = TX3: no usar Serial3.
+  #define USE_EC_POWER    0
+  #define PIN_EC_POWER    255
+#elif PIN_MAP == 1
+  #define PIN_TRIG        30
+  #define PIN_ECHO        31
+  #define PIN_DS18B20     6
+  #define PIN_RELAY       2
+  #define PIN_RESET       22
+  #define USE_EC_POWER    0
+  #define PIN_EC_POWER    255
+#else
+  #define PIN_TRIG        2
+  #define PIN_ECHO        3
+  #define PIN_DS18B20     4
+  #define PIN_RELAY       5
+  #define PIN_RESET       22
+  #define USE_EC_POWER    1
+  #define PIN_EC_POWER    6
+#endif
+
 #define PIN_BUZZER      7
 #define PIN_LED         8
 #define PIN_FLOAT_LOW   9
 #define PIN_FLOAT_HIGH  10
 #define PIN_EC          A0
 #define PIN_FLOW        23
-#define PIN_RESET       22
 
 // ============================================================
 //  OPCIONES DE HARDWARE
 // ============================================================
 #define RELAY_ACTIVE_LOW       1   // JQC-3FF-S-Z: probablemente 1. Con 1, poner
-                                   // pull-up externo de 10 kΩ en D5 (OFF en reset).
+                                   // pull-up externo de 10 kΩ en el pin del relé
+                                   // (D13 con PIN_MAP 2, D2 con PIN_MAP 1,
+                                   // D5 con PIN_MAP 0).
 #define USE_FLOATS             0   // cambiar a 1 al instalar los 2 flotadores
-#define USE_EC_POWER           1   // 1 si D6 controla la alimentación del módulo EC
-#define EC_POWER_ACTIVE_HIGH   1   // 1 si el high-side switch se activa con HIGH.
-                                   // D6 necesita pull-down externo de 10 kΩ para
-                                   // que el módulo EC quede OFF durante el reset.
+#define EC_POWER_ACTIVE_HIGH   1   // Solo aplica con USE_EC_POWER 1 (PIN_MAP 0).
+                                   // Con PIN_MAP 2 el módulo EC queda siempre a 5 V.
 #define EC_USE_2V56            1   // 1: referencia interna 2,56 V; 0: 5 V
 #define EC_MODULE_COMPENSATED  0   // 1 si el módulo TDS ya compensa temperatura
 #define USE_FLOW_SWITCH        0   // 1 si se instala flow switch
@@ -43,6 +78,14 @@
 #define LCD_ADDR   0x27
 #define LCD_COLS   20
 #define LCD_ROWS   4
+
+// ============================================================
+//  SERIAL
+// ============================================================
+// 9600 funciona con el Monitor Serie por defecto. Si prefieres 115200,
+// cambia este valor Y pon el mismo baudios en el monitor.
+#define SERIAL_BAUD 9600
+const unsigned long STATUS_INTERVAL_MS     = 5000;  // resumen automatico por serial
 
 // ============================================================
 //  TIEMPOS

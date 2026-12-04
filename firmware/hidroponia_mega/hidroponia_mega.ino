@@ -100,6 +100,7 @@ unsigned long lastLevelRead = 0;
 unsigned long lastTempRequest = 0;
 unsigned long lastECRead = 0;
 unsigned long lastLCD = 0;
+unsigned long lastStatus = 0;
 unsigned long resetPressStart = 0;
 unsigned long lowLevelSince = 0;
 
@@ -178,7 +179,9 @@ const char* stateText();
 void updateAlarm();
 void updateSerial();
 void printStatus();
+void printBrief();
 void printHelp();
+void scanI2C();
 
 uint8_t relayOffLevel();
 uint8_t relayOnLevel();
@@ -199,8 +202,17 @@ void setup() {
   wdt_enable(WDTO_8S);
   wdt_reset();
 
-  Serial.begin(115200);
+  Serial.begin(SERIAL_BAUD);
   Serial.setTimeout(1000);
+  delay(50);
+
+  Serial.println();
+  Serial.println(F("=== HIDROPONIA MEGA ==="));
+  Serial.print(F("Serial "));
+  Serial.print(SERIAL_BAUD);
+  Serial.print(F(" baudios | mapa de pines "));
+  Serial.println(PIN_MAP);
+  scanI2C();
 
   initPins();
   wdt_reset();
@@ -244,14 +256,21 @@ void setup() {
 
 #if LCD_ROWS >= 4
   lcd.setCursor(0, 2);
-  lcd.print(USE_FLOATS ? F("Flotadores OK") : F("SIN FLOTADORES"));
+  lcd.print(F("Mapa pines "));
+  lcd.print((int)PIN_MAP);
   lcd.setCursor(0, 3);
-  lcd.print(F("PROTOTIPO"));
+  lcd.print(USE_FLOATS ? F("Flotadores OK") : F("SIN FLOTADORES"));
 #endif
 
   delay(1500);
   wdt_reset();
   lcd.clear();
+
+  // Dibujar la pantalla principal de inmediato, sin esperar los 500 ms
+  // del loop ni la primera lectura del HC-SR04. Si el LCD sigue en blanco
+  // despues de esto, el problema es de contraste/direccion I2C.
+  updateLCD();
+  Serial.println(F("LCD: pantalla principal dibujada"));
 
   wdt_enable(WDTO_2S);
   wdt_reset();
@@ -316,6 +335,14 @@ void loop() {
   }
 
   updateSerial();
+
+  // Resumen automatico: sin esto el monitor queda mudo hasta que se
+  // escribe un comando, y parece que el programa se colgo.
+  if (millis() - lastStatus >= STATUS_INTERVAL_MS) {
+    lastStatus = millis();
+    printBrief();
+  }
+
   wdt_reset();
 }
 
@@ -323,6 +350,18 @@ void loop() {
 //  PINES
 // ============================================================
 void initPins() {
+  // Pines que en alguno de los mapas fue la entrada del rele. Dejarlos en
+  // nivel de reposo evita que un pin flotante active la bomba si el
+  // cableado no coincide exactamente con el mapa elegido.
+  const uint8_t relayCandidates[] = {2, 5, 13};
+  const uint8_t relayCandidateCount = sizeof(relayCandidates) / sizeof(relayCandidates[0]);
+  for (uint8_t i = 0; i < relayCandidateCount; i++) {
+    if (relayCandidates[i] != PIN_RELAY) {
+      pinMode(relayCandidates[i], OUTPUT);
+      digitalWrite(relayCandidates[i], relayOffLevel());
+    }
+  }
+
   // Relé OFF antes de configurar la salida
   digitalWrite(PIN_RELAY, relayOffLevel());
   pinMode(PIN_RELAY, OUTPUT);
@@ -332,9 +371,11 @@ void initPins() {
   digitalWrite(PIN_TRIG, LOW);
   pinMode(PIN_ECHO, INPUT);
 
+#if USE_EC_POWER
   digitalWrite(PIN_EC_POWER, EC_POWER_ACTIVE_HIGH ? LOW : HIGH);
   pinMode(PIN_EC_POWER, OUTPUT);
   digitalWrite(PIN_EC_POWER, EC_POWER_ACTIVE_HIGH ? LOW : HIGH);
+#endif
 
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
@@ -724,6 +765,23 @@ const char* stateText() {
   return "IDLE";
 }
 
+void scanI2C() {
+  Wire.begin();
+  Serial.print(F("I2C:"));
+  uint8_t found = 0;
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      Serial.print(F(" 0x"));
+      if (addr < 16) Serial.print('0');
+      Serial.print(addr, HEX);
+      found++;
+    }
+  }
+  if (found == 0) Serial.print(F(" (nada detectado)"));
+  Serial.println();
+}
+
 void lcdLine(uint8_t row, const char* text) {
   char buf[LCD_COLS + 1];
   snprintf(buf, sizeof(buf), "%-*s", LCD_COLS, text);
@@ -773,6 +831,14 @@ void updateLCD() {
     lcdLine(3, line);
 #endif
   }
+
+  // Latido visible: confirma que el loop sigue refrescando el LCD aunque
+  // los sensores todavia no den lecturas validas.
+  static const char beatChars[4] = {'|', '/', '-', '\\'};
+  static uint8_t beat = 0;
+  lcd.setCursor(LCD_COLS - 1, LCD_ROWS - 1);
+  lcd.print(beatChars[beat & 0x03]);
+  beat++;
 }
 
 void updateAlarm() {
@@ -805,6 +871,31 @@ void updateAlarm() {
 // ============================================================
 //  SERIAL / CALIBRACIÓN
 // ============================================================
+void printBrief() {
+  Serial.print('[');
+  Serial.print(millis() / 1000UL);
+  Serial.print(F("s] "));
+  Serial.print(stateText());
+  Serial.print(F(" | niv "));
+  if (levelValid) {
+    Serial.print(lastLevelCm, 1);
+    Serial.print(F("cm"));
+  } else {
+    Serial.print(F("---"));
+  }
+  Serial.print(F(" | T "));
+  Serial.print(lastTempC, 1);
+  Serial.print(F("C | EC "));
+  Serial.print(lastEC, 0);
+  Serial.print(F(" | bomba "));
+  Serial.print(pumpRunning ? F("ON") : F("OFF"));
+  if (faultFlags) {
+    Serial.print(F(" | FALLA "));
+    Serial.print(faultText());
+  }
+  Serial.println();
+}
+
 void printStatus() {
   Serial.print(F("Estado: "));
   Serial.println(stateText());
