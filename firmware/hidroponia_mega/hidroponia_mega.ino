@@ -213,7 +213,26 @@ void setup() {
   Serial.print(SERIAL_BAUD);
   Serial.print(F(" baudios | mapa de pines "));
   Serial.println(PIN_MAP);
-  scanI2C();
+
+  Wire.begin();
+  // Confirmar dirección del LCD igual que la prueba 01
+  uint8_t lcdAddr = 0;
+  const uint8_t candidatos[] = {0x27, 0x3F};
+  for (uint8_t i = 0; i < sizeof(candidatos); i++) {
+    Wire.beginTransmission(candidatos[i]);
+    if (Wire.endTransmission() == 0) {
+      lcdAddr = candidatos[i];
+      break;
+    }
+  }
+  if (lcdAddr == 0) {
+    Serial.println(F("LCD no detectado en 0x27 ni 0x3F"));
+    // Seguir igual: intentar init() de todos modos; el backlight puede quedar encendido.
+  } else {
+    Serial.print(F("LCD en 0x"));
+    if (lcdAddr < 16) Serial.print('0');
+    Serial.println(lcdAddr, HEX);
+  }
 
   initPins();
   safetyActive = safetySwitchEngaged();
@@ -223,8 +242,15 @@ void setup() {
   Serial.println(safetyActive ? F("ACTIVADO (bomba OFF)") : F("libre"));
   wdt_reset();
 
-  lcd.init();
-  lcd.backlight();
+  if (lcdAddr > 0) {
+    lcd = LiquidCrystal_I2C(lcdAddr, LCD_COLS, LCD_ROWS);
+    lcd.init();
+    lcd.backlight();
+  } else {
+    // LCD no encontrado: apagar backlight y seguir funcionando solo por serial
+    digitalWrite(PIN_BUZZER, LOW);
+    noTone(PIN_BUZZER);
+  }
   wdt_reset();
 
   sensors.begin();
