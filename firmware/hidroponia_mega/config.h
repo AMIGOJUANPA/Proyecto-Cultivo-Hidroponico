@@ -81,6 +81,8 @@
 // ============================================================
 //  LCD
 // ============================================================
+// LCD I2C por el bus por hardware del Mega: SDA = D20, SCL = D21.
+// LiquidCrystal_I2C usa Wire.begin(); en el Mega eso ya es D20/D21.
 #define LCD_ADDR   0x27
 #define LCD_COLS   20
 #define LCD_ROWS   4
@@ -104,8 +106,8 @@ const unsigned long FLOAT_DEBOUNCE_MS      = 100;
 const unsigned long SAFETY_RELEASE_MS      = 500;   // debe estar liberado este tiempo para reanudar
 const unsigned long PUMP_MIN_OFF_MS        = 1000;  // pausa minima anti-ciclo corto
 const unsigned long PUMP_MAX_ON_MS         = 30UL * 60UL * 1000UL;
-const unsigned long IRRIGATION_ON_MS       = 5000;   // bombeo maximo 5 s por ciclo
-const unsigned long IRRIGATION_OFF_MS      = 10000;  // pausa 10 s (ciclo total 15 s)
+const unsigned long IRRIGATION_ON_MS       = 5000;              // bombeo maximo 5 s por ciclo
+const unsigned long IRRIGATION_OFF_MS      = 15UL * 60UL * 1000UL; // pausa 15 min entre riegos
 const unsigned long STARTUP_GRACE_MS       = 3000;
 const unsigned long LOW_LEVEL_CONFIRM_MS   = 2000;
 const unsigned long FLOW_GRACE_MS          = 10000;

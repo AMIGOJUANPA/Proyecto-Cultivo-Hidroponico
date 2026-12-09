@@ -721,7 +721,7 @@ void updateControl() {
 
   // Control por nivel ultrasónico (revisado cada LEVEL_INTERVAL_MS):
   // - nivel < umbral bajo (40 cm por defecto) -> bomba OFF
-  // - nivel > umbral bajo y < umbral alto     -> riega en ciclos de 5 s ON / 10 s OFF
+  // - nivel > umbral bajo y < umbral alto     -> riega 5 s y espera 15 min
   // - nivel >= umbral alto (50 cm)            -> bomba OFF
   const float minLevel = calib.levelLowCm;   // 40 cm por defecto
   const float maxLevel = calib.levelHighCm;  // 50 cm por defecto
@@ -747,8 +747,8 @@ void updateControl() {
       return;
     }
   } else {
-    // Pausa de 10 s entre ciclos (15 s total). Al terminar la pausa,
-    // si el nivel sigue en rango, arranca otro ciclo de 5 s.
+    // Pausa de 15 min entre riegos. Al terminar la pausa,
+    // si el nivel sigue en rango, arranca otro bombeo de 5 s.
     if (firstCycleDone && (millis() - pumpStop < IRRIGATION_OFF_MS)) {
       state = ST_IDLE;
       return;
@@ -837,39 +837,33 @@ void updateLCD() {
   dtostrf(lastEC, 5, 0, ecStr);
   dtostrf(lastTDS, 5, 0, tdsStr);
 
+  bool anyWarning = (warnTemp || warnEC || warnLevel);
+
+  // Fila 0: tiempo y estado, igual que el resumen del serial
+  // (IDLE / RIEGO / FALLA / SEGURIDAD).
+  snprintf(line, sizeof(line), "[%lus] %s%s",
+           millis() / 1000UL, stateText(), anyWarning ? " !" : "");
+  lcdLine(0, line);
+
+  // Fila 1: nivel.
+  snprintf(line, sizeof(line), "Niv %scm%s",
+           levelValid ? levelStr : "---", levelValid ? "" : " ?");
+  lcdLine(1, line);
+
+  // Fila 2: temperatura y EC.
+  snprintf(line, sizeof(line), "T %sC  EC %s", tempStr, ecStr);
+  lcdLine(2, line);
+
+#if LCD_ROWS >= 4
+  // Fila 3: descripcion de la falla o, si todo esta normal, bomba y TDS.
   if (faultFlags) {
     snprintf(line, sizeof(line), "FALLA: %s", faultText());
-    lcdLine(0, line);
-
-    snprintf(line, sizeof(line), "NIV %s T %s",
-             levelValid ? levelStr : "---", tempStr);
-    lcdLine(1, line);
-
-#if LCD_ROWS >= 4
-    snprintf(line, sizeof(line), "EC %s TDS %s", ecStr, tdsStr);
-    lcdLine(2, line);
-    lcdLine(3, "RESET 2s");
-#endif
-
   } else {
-    snprintf(line, sizeof(line), "NIV %scm %s",
-             levelValid ? levelStr : "---", levelValid ? "" : "?");
-    lcdLine(0, line);
-
-    snprintf(line, sizeof(line), "T %sC EC %s%s", tempStr, ecStr,
-             (warnTemp || warnEC) ? "!" : "");
-    lcdLine(1, line);
-
-#if LCD_ROWS >= 4
-    snprintf(line, sizeof(line), "TDS %sppm%s", tdsStr, warnEC ? "?" : "");
-    lcdLine(2, line);
-
-    snprintf(line, sizeof(line), "%s%s%s", stateText(),
-             (warnTemp || warnEC || warnLevel) ? " !" : "",
-             USE_FLOATS ? "" : " SIN FLOT.");
-    lcdLine(3, line);
-#endif
+    snprintf(line, sizeof(line), "Bomba %s TDS %s",
+             pumpRunning ? "ON" : "OFF", tdsStr);
   }
+  lcdLine(3, line);
+#endif
 
   // Latido visible: confirma que el loop sigue refrescando el LCD aunque
   // los sensores todavia no den lecturas validas.
