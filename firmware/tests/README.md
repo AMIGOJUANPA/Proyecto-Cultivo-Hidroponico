@@ -16,7 +16,7 @@ Estos sketchs usan el mapa **confirmado en diciembre de 2026**, el mismo que `fi
 | Buzzer / LED | D7 / D8 |
 | Flotador bajo / alto | D9 / D10 |
 | LCD SDA / SCL | D20 / D21 |
-| Switch (reset de falla) | D14 |
+| Switch de seguridad (apaga todo) | D14 |
 | Flow switch | D23 |
 | EC/TDS OUT | A0 |
 

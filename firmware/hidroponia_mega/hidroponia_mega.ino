@@ -71,12 +71,11 @@ uint16_t faultFlags = 0;
 // ============================================================
 //  ESTADO
 // ============================================================
-enum State { ST_INIT, ST_IDLE, ST_IRRIGATING, ST_FAULT };
+enum State { ST_INIT, ST_IDLE, ST_IRRIGATING, ST_FAULT, ST_SAFETY };
 State state = ST_INIT;
 
 bool pumpRunning = false;
 bool firstCycleDone = false;
-bool tempRequestPending = false;
 bool levelValid = false;
 bool levelReady = false;
 bool lowLevelActive = false;
@@ -84,7 +83,8 @@ bool highLevelActive = false;
 bool warnTemp = false;
 bool warnEC = false;
 bool warnLevel = false;
-bool resetButtonPressed = false;
+bool safetyActive = false;
+bool safetyReleasePending = false;
 
 float lastLevelCm = 0.0;
 float lastTempC = 25.0;
@@ -101,7 +101,7 @@ unsigned long lastTempRequest = 0;
 unsigned long lastECRead = 0;
 unsigned long lastLCD = 0;
 unsigned long lastStatus = 0;
-unsigned long resetPressStart = 0;
+unsigned long safetyReleaseSince = 0;
 unsigned long lowLevelSince = 0;
 
 bool lowLevelCandidate = false;
@@ -168,7 +168,8 @@ void failSafe();
 void latchFault(uint16_t code);
 void clearFaults();
 bool faultConditionStillPresent();
-void updateResetButton();
+void updateSafetySwitch();
+bool safetySwitchEngaged();
 void updateControl();
 
 void updateLCD();
@@ -215,6 +216,11 @@ void setup() {
   scanI2C();
 
   initPins();
+  safetyActive = safetySwitchEngaged();
+  Serial.print(F("Switch seguridad (D"));
+  Serial.print(PIN_SAFETY);
+  Serial.print(F("): "));
+  Serial.println(safetyActive ? F("ACTIVADO (bomba OFF)") : F("libre"));
   wdt_reset();
 
   lcd.init();
@@ -222,7 +228,13 @@ void setup() {
   wdt_reset();
 
   sensors.begin();
-  sensors.setWaitForConversion(false);
+  sensors.setResolution(12);      // 12 bits = 0,0625 C, igual que la prueba 03
+  // Lectura bloqueante (comportamiento por defecto): requestTemperatures()
+  // espera la conversion. Asi se obtiene el mismo valor exacto que la prueba 03.
+  sensors.setWaitForConversion(true);
+  Serial.print(F("DS18B20: "));
+  Serial.print(sensors.getDeviceCount());
+  Serial.println(F(" dispositivo(s) en el bus"));
   wdt_reset();
 
 #if EC_USE_2V56
@@ -282,6 +294,10 @@ void setup() {
 void loop() {
   wdt_reset();
 
+  // El switch de seguridad se revisa primero: si esta activo, la bomba
+  // se apaga de inmediato y no se riega.
+  updateSafetySwitch();
+
   // Flotadores
   if (USE_FLOATS) {
     lowLevelActive = floatLow.update();
@@ -307,13 +323,12 @@ void loop() {
     }
   }
 
-  // Temperatura no bloqueante
-  if (!tempRequestPending && (millis() - lastTempRequest >= TEMP_INTERVAL_MS)) {
-    sensors.requestTemperatures();
-    tempRequestPending = true;
+  // Temperatura: lectura bloqueante cada TEMP_INTERVAL_MS, igual que la
+  // prueba 03. requestTemperatures() espera a que termine la conversion.
+  if (millis() - lastTempRequest >= TEMP_INTERVAL_MS) {
     lastTempRequest = millis();
+    updateTemperature();
   }
-  updateTemperature();
 
   // EC/TDS
   if (millis() - lastECRead >= EC_INTERVAL_MS) {
@@ -325,7 +340,7 @@ void loop() {
     warnEC = (lastEC < EC_MIN_PLAUSIBLE) || (lastEC > EC_MAX_PLAUSIBLE);
   }
 
-  updateResetButton();
+  updateSafetySwitch();
   updateControl();
   updateAlarm();
 
@@ -383,7 +398,7 @@ void initPins() {
   pinMode(PIN_LED, OUTPUT);
   digitalWrite(PIN_LED, LOW);
 
-  pinMode(PIN_RESET, INPUT_PULLUP);
+  pinMode(PIN_SAFETY, INPUT_PULLUP);
 
 #if !USE_FLOATS
   // Entradas no usadas: evitar pines flotantes junto al relé.
@@ -516,10 +531,9 @@ float readLevelCm() {
 }
 
 void updateTemperature() {
-  if (!tempRequestPending) return;
-  if (millis() - lastTempRequest < 800UL) return;
-
-  tempRequestPending = false;
+  // Igual que la prueba 03: peticion bloqueante y lectura del primer
+  // dispositivo. Devuelve la temperatura real con resolucion de 0,0625 C.
+  sensors.requestTemperatures();
   float t = sensors.getTempCByIndex(0);
 
   if (t == DEVICE_DISCONNECTED_C || t == 85.0 || t < -5.0 || t > 60.0) {
@@ -622,30 +636,54 @@ bool faultConditionStillPresent() {
   return false;
 }
 
-void updateResetButton() {
-  bool pressed = (digitalRead(PIN_RESET) == LOW);
+bool safetySwitchEngaged() {
+  int level = digitalRead(PIN_SAFETY);
+  return SAFETY_ACTIVE_LOW ? (level == LOW) : (level == HIGH);
+}
 
-  if (pressed && !resetButtonPressed) {
-    resetButtonPressed = true;
-    resetPressStart = millis();
-  }
+void updateSafetySwitch() {
+  bool engaged = safetySwitchEngaged();
 
-  if (!pressed) {
-    resetButtonPressed = false;
+  // Al activarse, se apaga todo de inmediato (sin espera).
+  if (engaged) {
+    safetyReleasePending = false;
+    if (!safetyActive) {
+      safetyActive = true;
+      pumpOff();
+      state = ST_SAFETY;
+      Serial.println(F("SEGURIDAD ACTIVADA: bomba OFF, riego bloqueado"));
+    }
     return;
   }
 
-  if (resetButtonPressed && (millis() - resetPressStart >= RESET_HOLD_MS)) {
-    if (faultFlags && !faultConditionStillPresent()) {
-      clearFaults();
-    } else if (faultFlags) {
-      Serial.println(F("Falla presente: no se borra"));
-    }
-    resetButtonPressed = false;
+  // Al liberarse, se exige que quede libre SAFETY_RELEASE_MS para evitar
+  // que un rebote del switch reanude el riego por accidente.
+  if (!safetyActive) return;
+
+  if (!safetyReleasePending) {
+    safetyReleasePending = true;
+    safetyReleaseSince = millis();
+    return;
   }
+  if (millis() - safetyReleaseSince < SAFETY_RELEASE_MS) return;
+
+  safetyActive = false;
+  safetyReleasePending = false;
+  firstCycleDone = false;   // reanudar con la ventana de arranque
+  bootTime = millis();
+  pumpStop = millis();
+  state = ST_IDLE;
+  Serial.println(F("SEGURIDAD LIBERADA: reanudando"));
 }
 
 void updateControl() {
+  // Prioridad maxima: switch de seguridad. Todo apagado.
+  if (safetyActive) {
+    pumpOff();
+    state = ST_SAFETY;
+    return;
+  }
+
   if (faultFlags) {
     failSafe();
     state = ST_FAULT;
@@ -683,7 +721,7 @@ void updateControl() {
 
   // Control por nivel ultrasónico (revisado cada LEVEL_INTERVAL_MS):
   // - nivel < umbral bajo (40 cm por defecto) -> bomba OFF
-  // - nivel > umbral bajo y < umbral alto     -> riega en ciclos de 15 s ON / 5 s OFF
+  // - nivel > umbral bajo y < umbral alto     -> riega en ciclos de 5 s ON / 10 s OFF
   // - nivel >= umbral alto (50 cm)            -> bomba OFF
   const float minLevel = calib.levelLowCm;   // 40 cm por defecto
   const float maxLevel = calib.levelHighCm;  // 50 cm por defecto
@@ -702,15 +740,15 @@ void updateControl() {
   }
 
   if (pumpRunning) {
-    // Lleva 15 s regando: parar para revisar nivel en la próxima lectura.
+    // Lleva 5 s regando: parar para revisar nivel en la próxima lectura.
     if (millis() - pumpStart >= IRRIGATION_ON_MS) {
       pumpOff();
       state = ST_IDLE;
       return;
     }
   } else {
-    // Pausa de 5 s entre ciclos (20 s total). Al terminar la pausa,
-    // si el nivel sigue en rango, arranca otro ciclo de 15 s.
+    // Pausa de 10 s entre ciclos (15 s total). Al terminar la pausa,
+    // si el nivel sigue en rango, arranca otro ciclo de 5 s.
     if (firstCycleDone && (millis() - pumpStop < IRRIGATION_OFF_MS)) {
       state = ST_IDLE;
       return;
@@ -760,6 +798,7 @@ const char* faultText() {
 }
 
 const char* stateText() {
+  if (safetyActive) return "SEGURIDAD";
   if (faultFlags) return "FALLA";
   if (pumpRunning) return "RIEGO";
   return "IDLE";
@@ -791,10 +830,10 @@ void lcdLine(uint8_t row, const char* text) {
 
 void updateLCD() {
   char line[LCD_COLS + 1];
-  char levelStr[8], tempStr[8], ecStr[8], tdsStr[8];
+  char levelStr[8], tempStr[10], ecStr[8], tdsStr[8];
 
   dtostrf(lastLevelCm, 5, 1, levelStr);
-  dtostrf(lastTempC, 4, 1, tempStr);
+  dtostrf(lastTempC, 6, 2, tempStr);
   dtostrf(lastEC, 5, 0, ecStr);
   dtostrf(lastTDS, 5, 0, tdsStr);
 
@@ -884,7 +923,7 @@ void printBrief() {
     Serial.print(F("---"));
   }
   Serial.print(F(" | T "));
-  Serial.print(lastTempC, 1);
+  Serial.print(lastTempC, 2);
   Serial.print(F("C | EC "));
   Serial.print(lastEC, 0);
   Serial.print(F(" | bomba "));
@@ -906,7 +945,7 @@ void printStatus() {
   Serial.println(levelValid ? F("OK") : F("?"));
 
   Serial.print(F("Temp: "));
-  Serial.print(lastTempC, 1);
+  Serial.print(lastTempC, 2);
   Serial.print(F(" C "));
   Serial.println(warnTemp ? F("?") : F("OK"));
 
@@ -986,7 +1025,7 @@ void updateSerial() {
       Serial.print(F(" nivel="));
       Serial.print(lastLevelCm, 1);
       Serial.print(F(" temp="));
-      Serial.print(lastTempC, 1);
+      Serial.print(lastTempC, 2);
       Serial.print(F(" EC="));
       Serial.print(ec, 0);
       Serial.print(F(" TDS="));

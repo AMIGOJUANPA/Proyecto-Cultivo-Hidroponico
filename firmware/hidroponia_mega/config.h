@@ -24,7 +24,7 @@
   #define PIN_ECHO        46
   #define PIN_DS18B20     4
   #define PIN_RELAY       44
-  #define PIN_RESET       14   // switch / boton de reset. D14 = TX3: no usar Serial3.
+  #define PIN_SAFETY      14   // switch de seguridad (apaga todo). D14 = TX3: no usar Serial3.
   #define USE_EC_POWER    0
   #define PIN_EC_POWER    255
 #elif PIN_MAP == 1
@@ -32,7 +32,7 @@
   #define PIN_ECHO        31
   #define PIN_DS18B20     6
   #define PIN_RELAY       2
-  #define PIN_RESET       22
+  #define PIN_SAFETY      22
   #define USE_EC_POWER    0
   #define PIN_EC_POWER    255
 #else
@@ -40,7 +40,7 @@
   #define PIN_ECHO        3
   #define PIN_DS18B20     4
   #define PIN_RELAY       5
-  #define PIN_RESET       22
+  #define PIN_SAFETY      22
   #define USE_EC_POWER    1
   #define PIN_EC_POWER    6
 #endif
@@ -51,6 +51,12 @@
 #define PIN_FLOAT_HIGH  10
 #define PIN_EC          A0
 #define PIN_FLOW        23
+
+// Switch de seguridad (PIN_SAFETY). Mientras este activo, la bomba queda
+// apagada y no se riega, sin importar el nivel ni los umbrales.
+// SAFETY_ACTIVE_LOW = 1: el switch cierra a GND cuando se activa (LOW).
+// SAFETY_ACTIVE_LOW = 0: el switch entrega 5 V cuando se activa (HIGH).
+#define SAFETY_ACTIVE_LOW  1
 
 // ============================================================
 //  OPCIONES DE HARDWARE
@@ -95,11 +101,11 @@ const unsigned long TEMP_INTERVAL_MS       = 2000;
 const unsigned long EC_INTERVAL_MS         = 10000;
 const unsigned long LCD_INTERVAL_MS        = 500;
 const unsigned long FLOAT_DEBOUNCE_MS      = 100;
-const unsigned long RESET_HOLD_MS          = 2000;
+const unsigned long SAFETY_RELEASE_MS      = 500;   // debe estar liberado este tiempo para reanudar
 const unsigned long PUMP_MIN_OFF_MS        = 1000;  // pausa minima anti-ciclo corto
 const unsigned long PUMP_MAX_ON_MS         = 30UL * 60UL * 1000UL;
-const unsigned long IRRIGATION_ON_MS       = 15000; // riego 15 s
-const unsigned long IRRIGATION_OFF_MS      = 5000;  // pausa 5 s (ciclo total 20 s)
+const unsigned long IRRIGATION_ON_MS       = 5000;   // bombeo maximo 5 s por ciclo
+const unsigned long IRRIGATION_OFF_MS      = 10000;  // pausa 10 s (ciclo total 15 s)
 const unsigned long STARTUP_GRACE_MS       = 3000;
 const unsigned long LOW_LEVEL_CONFIRM_MS   = 2000;
 const unsigned long FLOW_GRACE_MS          = 10000;

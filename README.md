@@ -29,7 +29,7 @@
 | A2 | Reserva | Libre al usar DS18B20. |
 | D7 / D8 | Buzzer / LED de alarma | Opcionales, no incluidos en el mapa confirmado. |
 | D9 / D10 | Flotador bajo / alto | Opcionales (`USE_FLOATS 0`). |
-| D14 / D23 | Switch (reset de falla) / flow switch | Opcionales. D14 = TX3: no usar Serial3. |
+| D14 / D23 | Switch de seguridad (apaga todo) / flow switch | D14 = TX3: no usar Serial3. Switch a GND con pull-up interno; al activarse corta el riego. |
 
 > **Mapa confirmado (diciembre 2026).** El firmware usa `PIN_MAP 2` en `config.h`. Los mapas anteriores (D30/D31/D2/D6 y D2/D3/D4/D5/D6) quedan seleccionables con `PIN_MAP 1` y `PIN_MAP 0`, pero el cableado real es el de esta tabla. El relé se movió de D13 a **D44** porque D13 comparte el LED integrado de la placa y no activaba el módulo de forma fiable; D44 es una salida digital limpia.
 
