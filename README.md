@@ -18,8 +18,8 @@
 
 | Pin | Función | Condición |
 |-----|---------|-----------|
-| D52 | HC-SR04 Sensor Ultrasonido TRIG | Directo. |
-| D53 | HC-SR04 Sensor Ultrasonido ECHO | 1 kΩ serie opcional; 100 pF a GND si el cable es largo. |
+| D48 | HC-SR04 Sensor Ultrasonido TRIG | Directo. |
+| D46 | HC-SR04 Sensor Ultrasonido ECHO | 1 kΩ serie opcional; 100 pF a GND si el cable es largo. |
 | D4 | DS18B20 DATA | Pull-up 4,7 kΩ a 5 V. |
 | D44 | Relé IN | 10 kΩ a 5 V si es activo bajo; a GND si es activo alto. |
 | D20 | LCD SDA | I2C. |

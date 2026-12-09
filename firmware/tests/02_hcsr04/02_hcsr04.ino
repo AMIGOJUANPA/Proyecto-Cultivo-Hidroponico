@@ -5,8 +5,8 @@
  * Cableado:
  *   VCC  -> 5V
  *   GND  -> GND
- *   TRIG -> D52
- *   ECHO -> D53 (1 kΩ en serie opcional)
+ *   TRIG -> D48
+ *   ECHO -> D46 (1 kΩ en serie opcional)
  *
  * Qué hace:
  *   Toma 5 lecturas, descarta ecos inválidos y muestra la mediana,
@@ -47,7 +47,7 @@ void setup() {
 
   Serial.println();
   Serial.println(F("=== PRUEBA 02: HC-SR04 ==="));
-  Serial.println(F("TRIG=D52  ECHO=D53  VCC=5V  GND=GND"));
+  Serial.println(F("TRIG=D48  ECHO=D46  VCC=5V  GND=GND"));
   Serial.print(F("Altura configurada: "));
   Serial.print(SENSOR_HEIGHT_CM, 1);
   Serial.println(F(" cm"));

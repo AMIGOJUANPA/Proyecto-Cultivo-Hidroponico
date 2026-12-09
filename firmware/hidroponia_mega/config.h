@@ -7,8 +7,8 @@
 // El proyecto tenia varios mapas incompatibles. El confirmado por el
 // usuario (diciembre 2026) es el MAPA 2:
 //
-//   PIN_MAP 2 -> CONFIRMADO: D52/D53 TRIG/ECHO, D4 DS18B20, D44 rele,
-//                D20/D21 LCD, A0 EC/TDS. Modulo EC alimentado de 5 V.
+//   PIN_MAP 2 -> CONFIRMADO: D48/D46 TRIG/ECHO (segun prueba 02), D4 DS18B20,
+//                D44 rele, D20/D21 LCD, A0 EC/TDS. Modulo EC alimentado de 5 V.
 //   PIN_MAP 1 -> README "final": D30/D31 TRIG/ECHO, D6 DS18B20, D2 rele.
 //   PIN_MAP 0 -> mapa antiguo: D2/D3 TRIG/ECHO, D4 DS18B20, D5 rele,
 //                D6 alimentacion del modulo EC.
@@ -20,8 +20,8 @@
 #endif
 
 #if PIN_MAP == 2
-  #define PIN_TRIG        52
-  #define PIN_ECHO        53
+  #define PIN_TRIG        48
+  #define PIN_ECHO        46
   #define PIN_DS18B20     4
   #define PIN_RELAY       44
   #define PIN_RESET       14   // switch / boton de reset. D14 = TX3: no usar Serial3.
@@ -85,22 +85,22 @@
 // 9600 funciona con el Monitor Serie por defecto. Si prefieres 115200,
 // cambia este valor Y pon el mismo baudios en el monitor.
 #define SERIAL_BAUD 9600
-const unsigned long STATUS_INTERVAL_MS     = 5000;  // resumen automatico por serial
+const unsigned long STATUS_INTERVAL_MS     = 2000;  // resumen automatico por serial (cada 2 s)
 
 // ============================================================
 //  TIEMPOS
 // ============================================================
-const unsigned long LEVEL_INTERVAL_MS      = 500;
+const unsigned long LEVEL_INTERVAL_MS      = 2000;  // revisar nivel cada 2 s
 const unsigned long TEMP_INTERVAL_MS       = 2000;
 const unsigned long EC_INTERVAL_MS         = 10000;
 const unsigned long LCD_INTERVAL_MS        = 500;
 const unsigned long FLOAT_DEBOUNCE_MS      = 100;
 const unsigned long RESET_HOLD_MS          = 2000;
-const unsigned long PUMP_MIN_OFF_MS        = 60000;
+const unsigned long PUMP_MIN_OFF_MS        = 1000;  // pausa minima anti-ciclo corto
 const unsigned long PUMP_MAX_ON_MS         = 30UL * 60UL * 1000UL;
-const unsigned long IRRIGATION_ON_MS       = 5UL * 60UL * 1000UL;
-const unsigned long IRRIGATION_OFF_MS      = 30UL * 60UL * 1000UL;
-const unsigned long STARTUP_GRACE_MS       = 5000;
+const unsigned long IRRIGATION_ON_MS       = 15000; // riego 15 s
+const unsigned long IRRIGATION_OFF_MS      = 5000;  // pausa 5 s (ciclo total 20 s)
+const unsigned long STARTUP_GRACE_MS       = 3000;
 const unsigned long LOW_LEVEL_CONFIRM_MS   = 2000;
 const unsigned long FLOW_GRACE_MS          = 10000;
 const unsigned long EC_WARMUP_MS           = 1000;
@@ -109,9 +109,9 @@ const unsigned long EC_WARMUP_MS           = 1000;
 //  NIVEL  (calibrar con regla)
 // ============================================================
 const float SENSOR_HEIGHT_CM    = 50.0;  // cara del sensor al fondo
-const float LEVEL_LOW_CM        = 37.0;  // por debajo: bomba OFF
-const float LEVEL_HIGH_CM       = 50.0;  // entre LOW y HIGH: bomba ON
-const float LEVEL_HYST_CM       = 1.0;   // histeresis para evitar chatter en el umbral
+const float LEVEL_LOW_CM        = 40.0;  // menor a 40: bomba OFF
+const float LEVEL_HIGH_CM       = 50.0;  // mayor a 40 y menor a 50: bomba ON (en ciclos)
+const float LEVEL_HYST_CM       = 0.0;   // sin histeresis: umbral exacto pedido
 const float LEVEL_MIN_VALID_CM  = 2.0;
 const float LEVEL_MAX_VALID_CM  = 200.0;
 
@@ -128,4 +128,4 @@ const float EC_MAX_PLAUSIBLE    = 5000.0;
 //  EEPROM
 // ============================================================
 #define EEPROM_MAGIC    0x48594452UL
-#define EEPROM_VERSION  2  // v2: umbrales por nivel (OFF<37, ON entre 37 y 50)
+#define EEPROM_VERSION  3  // v3: umbrales por nivel (OFF<40, ON entre 40 y 50)

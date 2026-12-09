@@ -681,24 +681,15 @@ void updateControl() {
     return;
   }
 
-  // Control por nivel ultrasónico:
-  // - nivel < 37 cm  -> bomba OFF
-  // - 37 cm < nivel < 50 cm -> bomba ON
-  // Se usa LEVEL_HYST_CM para evitar chatter alrededor del umbral bajo.
-  const float onThreshold  = calib.levelLowCm;   // 37 cm por defecto
-  const float offThreshold = calib.levelLowCm - LEVEL_HYST_CM;
-  const float maxOnLevel   = calib.levelHighCm;  // 50 cm por defecto
+  // Control por nivel ultrasónico (revisado cada LEVEL_INTERVAL_MS):
+  // - nivel < umbral bajo (40 cm por defecto) -> bomba OFF
+  // - nivel > umbral bajo y < umbral alto     -> riega en ciclos de 15 s ON / 5 s OFF
+  // - nivel >= umbral alto (50 cm)            -> bomba OFF
+  const float minLevel = calib.levelLowCm;   // 40 cm por defecto
+  const float maxLevel = calib.levelHighCm;  // 50 cm por defecto
+  const bool levelNeedsWater = (lastLevelCm > minLevel && lastLevelCm < maxLevel);
 
-  bool wantPumpOn = pumpRunning;
-  if (lastLevelCm < offThreshold) {
-    wantPumpOn = false;
-  } else if (lastLevelCm > onThreshold && lastLevelCm < maxOnLevel) {
-    wantPumpOn = true;
-  } else if (lastLevelCm >= maxOnLevel) {
-    wantPumpOn = false;
-  }
-
-  if (!wantPumpOn) {
+  if (!levelNeedsWater) {
     pumpOff();
     state = ST_IDLE;
     return;
@@ -710,13 +701,27 @@ void updateControl() {
     return;
   }
 
-  if (millis() - pumpStop < PUMP_MIN_OFF_MS) {
-    state = ST_IDLE;
-    return;
+  if (pumpRunning) {
+    // Lleva 15 s regando: parar para revisar nivel en la próxima lectura.
+    if (millis() - pumpStart >= IRRIGATION_ON_MS) {
+      pumpOff();
+      state = ST_IDLE;
+      return;
+    }
+  } else {
+    // Pausa de 5 s entre ciclos (20 s total). Al terminar la pausa,
+    // si el nivel sigue en rango, arranca otro ciclo de 15 s.
+    if (firstCycleDone && (millis() - pumpStop < IRRIGATION_OFF_MS)) {
+      state = ST_IDLE;
+      return;
+    }
+    if (millis() - pumpStop < PUMP_MIN_OFF_MS) {
+      state = ST_IDLE;
+      return;
+    }
+    pumpOn();
+    firstCycleDone = true;
   }
-
-  pumpOn();
-  firstCycleDone = true;
 
 #if USE_FLOW_SWITCH
   if (pumpRunning && (millis() - pumpStart > FLOW_GRACE_MS)) {
@@ -936,7 +941,7 @@ void printHelp() {
   Serial.println(F("  s              estado"));
   Serial.println(F("  d              valores crudos"));
   Serial.println(F("  l <cm>         altura sensor-fondo"));
-  Serial.println(F("  a <cm>         umbral OFF (nivel bajo, por defecto 37)"));
+  Serial.println(F("  a <cm>         umbral OFF (nivel bajo, por defecto 40)"));
   Serial.println(F("  b <cm>         umbral max ON (nivel alto, por defecto 50)"));
   Serial.println(F("  e <slope> <off> calibracion EC"));
   Serial.println(F("  x              reset calibracion"));

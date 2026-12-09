@@ -10,7 +10,7 @@ Estos sketchs usan el mapa **confirmado en diciembre de 2026**, el mismo que `fi
 
 | Función | Pin |
 |---------|-----|
-| HC-SR04 TRIG / ECHO | D52 / D53 |
+| HC-SR04 TRIG / ECHO | D48 / D46 |
 | DS18B20 DATA | D4 |
 | Relé IN | D44 |
 | Buzzer / LED | D7 / D8 |
@@ -22,7 +22,7 @@ Estos sketchs usan el mapa **confirmado en diciembre de 2026**, el mismo que `fi
 
 Si tu cableado físico usa otro mapa, cambia las constantes al inicio de cada sketch **antes** de cargarlo. El `README.md` de la raíz debe mantenerse sincronizado con `config.h`; si no coinciden, prevalece el mapa que esté realmente cableado.
 
-> **Mapa confirmado (diciembre 2026):** D52/D53 (HC-SR04), D4 (DS18B20), D44 (relé), D20/D21 (LCD), A0 (EC/TDS). El firmware principal y estos sketchs usan ese mapa. Los mapas anteriores quedan en `config.h` como `PIN_MAP 1` y `PIN_MAP 0`, pero el cableado real es el de la tabla. La prueba de relé se hace con la bomba desconectada y verifica clic, LED y estado de D44.
+> **Mapa confirmado (diciembre 2026):** D48/D46 (HC-SR04), D4 (DS18B20), D44 (relé), D20/D21 (LCD), A0 (EC/TDS). El firmware principal y estos sketchs usan ese mapa. Los mapas anteriores quedan en `config.h` como `PIN_MAP 1` y `PIN_MAP 0`, pero el cableado real es el de la tabla. La prueba de relé se hace con la bomba desconectada y verifica clic, LED y estado de D44.
 
 ## Seguridad antes de empezar
 
@@ -40,7 +40,7 @@ Si tu cableado físico usa otro mapa, cambia las constantes al inicio de cada sk
 |---|--------|-------|----------|
 | 00 | `00_i2c_scan` | D20 SDA, D21 SCL | Bus I2C y dirección del backpack LCD. |
 | 01 | `01_lcd` | D20, D21 | LCD, contraste, backlight y filas/columnas. |
-| 02 | `02_hcsr04` | D52 TRIG, D53 ECHO | Distancia, eco válido y estabilidad. |
+| 02 | `02_hcsr04` | D48 TRIG, D46 ECHO | Distancia, eco válido y estabilidad. |
 | 03 | `03_ds18b20` | D4 | Bus 1-Wire, ROM y temperatura. |
 | 04 | `04_tds_ec` | A0 | Salida analógica y EC estimada (módulo siempre a 5 V en PIN_MAP 2). |
 | 05 | `05_rele` | D44, D20/D21 | LCD, estado de D44, clic/LED y 20 ciclos. |
