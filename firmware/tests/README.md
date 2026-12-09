@@ -12,7 +12,7 @@ Estos sketchs usan el mapa **confirmado en diciembre de 2026**, el mismo que `fi
 |---------|-----|
 | HC-SR04 TRIG / ECHO | D52 / D53 |
 | DS18B20 DATA | D4 |
-| Relé IN | D13 |
+| Relé IN | D44 |
 | Buzzer / LED | D7 / D8 |
 | Flotador bajo / alto | D9 / D10 |
 | LCD SDA / SCL | D20 / D21 |
@@ -22,12 +22,12 @@ Estos sketchs usan el mapa **confirmado en diciembre de 2026**, el mismo que `fi
 
 Si tu cableado físico usa otro mapa, cambia las constantes al inicio de cada sketch **antes** de cargarlo. El `README.md` de la raíz debe mantenerse sincronizado con `config.h`; si no coinciden, prevalece el mapa que esté realmente cableado.
 
-> **Mapa confirmado (diciembre 2026):** D52/D53 (HC-SR04), D4 (DS18B20), D13 (relé), D20/D21 (LCD), A0 (EC/TDS). El firmware principal y estos sketchs usan ese mapa. Los mapas anteriores quedan en `config.h` como `PIN_MAP 1` y `PIN_MAP 0`, pero el cableado real es el de la tabla. La prueba de relé se hace con la bomba desconectada.
+> **Mapa confirmado (diciembre 2026):** D52/D53 (HC-SR04), D4 (DS18B20), D44 (relé), D20/D21 (LCD), A0 (EC/TDS). El firmware principal y estos sketchs usan ese mapa. Los mapas anteriores quedan en `config.h` como `PIN_MAP 1` y `PIN_MAP 0`, pero el cableado real es el de la tabla. La prueba de relé se hace con la bomba desconectada y verifica clic, LED y estado de D44.
 
 ## Seguridad antes de empezar
 
-1. **Confirma la tensión de la bomba.** Si es de 220 V AC, no uses la prueba de relé con la bomba conectada ni pruebes en protoboard. El diseño de 12 V DC no aplica.
-2. **La prueba de relé se hace con la bomba desconectada.** Usa solo el LED del módulo o, como máximo, una carga ficticia de 12 V DC (foco). Nunca 220 V AC en protoboard.
+1. **La bomba es de 120 V AC.** No uses la prueba de relé con la bomba conectada ni pruebes la red en protoboard. El diseño de 12 V DC no aplica.
+2. **La prueba de relé se hace con la bomba y los 120 V AC desconectados.** Verifica el clic, el LED del módulo y el estado de D44. Nunca conectes 120 V AC a la protoboard.
 3. **No alimentes la bomba desde el Arduino.** El relé solo conmuta; la potencia va por su propia fuente y cables.
 4. **Masa común:** Arduino GND, sensores GND, módulo TDS GND y módulo relé GND deben compartir referencia. La corriente de la bomba no debe circular por el cable de GND de los sensores.
 5. **D4 compartido:** si el módulo TDS está conectado entre D4 y la DS18B20, prueba primero la DS18B20 **sin** el módulo. Si falla con el módulo conectado, usa una segunda DS18B20 directa a D4.
@@ -43,10 +43,37 @@ Si tu cableado físico usa otro mapa, cambia las constantes al inicio de cada sk
 | 02 | `02_hcsr04` | D52 TRIG, D53 ECHO | Distancia, eco válido y estabilidad. |
 | 03 | `03_ds18b20` | D4 | Bus 1-Wire, ROM y temperatura. |
 | 04 | `04_tds_ec` | A0 | Salida analógica y EC estimada (módulo siempre a 5 V en PIN_MAP 2). |
-| 05 | `05_rele` | D13 | Nivel activo, OFF en reset y 20 ciclos. |
+| 05 | `05_rele` | D44, D20/D21 | LCD, estado de D44, clic/LED y 20 ciclos. |
 | 06 | `06_buzzer_led` | D7, D8 | Buzzer y LED de alarma. |
 | 07 | `07_flotadores_flow` | D9, D10, D23 | Entradas digitales de nivel y caudal. |
 | 08 | `08_boton_reset` | D14 | Pulsador, debounce y umbral de 2 s. |
+
+## Prueba 05: relé
+
+La LCD muestra el estado del relé y el nivel real de D44. Si no tienes LCD, el monitor serial muestra lo mismo.
+
+| Comando | Acción |
+|---------|--------|
+| `S` | 20 ciclos OFF/ON |
+| `1` | Relé ON manual |
+| `0` | Relé OFF manual |
+| `X` | Detener y OFF |
+| `L` | Cambiar lógica activo en bajo / activo en alto |
+| `P` | Cambiar pin del relé: D44 → D13 → D11 → D6 |
+| `D` | Diagnóstico de cableado |
+| `?` | Ayuda |
+
+Con la bomba desconectada, verifica:
+
+1. Al enviar `1`, el LED del módulo debe cambiar y debe oírse un clic.
+2. Al enviar `0`, debe volver al estado de reposo.
+3. La LCD debe mostrar `RELE:ON`/`RELE:OFF` y el nivel del pin (`HIGH`/`LOW`) según la lógica.
+
+Si el módulo nunca reacciona, envía `L` y vuelve a probar `1`/`0`: hay módulos activos en bajo y otros activos en alto. La LCD muestra la lógica actual como `L:BAJO` o `L:ALTO`.
+
+Si al tocar `IN` a mano contra `GND` o `5 V` el relé sí hace clic, pero con el sketch no, el problema está en el pin o en el cable, no en el módulo. En ese caso envía `P` y mueve el cable `IN` al pin que indica el monitor serial (D13, luego D11) y repite `1`/`0`.
+
+Esta prueba **no detecta automáticamente** si el contacto interno se pegó o no cerró, porque no usa una entrada de retroalimentación. Para comprobar el contacto, con la bomba y los 120 V AC desconectados, mide continuidad entre `COM` y `NO` con el relé activado: debe cerrar. Si no cierra, el módulo o el contacto están fallando.
 
 ## Compilar y cargar
 
@@ -59,7 +86,7 @@ arduino-cli upload -p COM3 --fqbn arduino:avr:mega firmware/tests/00_i2c_scan
 
 Cambia `COM3` por el puerto real. Para cada prueba, reemplaza la carpeta. Si usas Arduino IDE, abre el `.ino` de la carpeta, selecciona **Arduino Mega or Mega 2560** y el puerto, y carga.
 
-Solo `01_lcd` necesita `LiquidCrystal I2C`; `03_ds18b20` necesita `OneWire` y `DallasTemperature`. Las demás usan únicamente el core de Arduino.
+`01_lcd` y `05_rele` necesitan `LiquidCrystal I2C`; `03_ds18b20` necesita `OneWire` y `DallasTemperature`. Las demás usan únicamente el core de Arduino.
 
 ## Criterios de aceptación
 
@@ -70,7 +97,7 @@ Solo `01_lcd` necesita `LiquidCrystal I2C`; `03_ds18b20` necesita `OneWire` y `D
 | 02 HC-SR04 | Distancia estable y coherente con una regla; sin ecos de 0 cm. | Eco perdido, cable largo, superficie con espuma o sensor alimentado a 3,3 V. |
 | 03 DS18B20 | Aparece una ROM y temperatura entre −55 y 125 °C, sin −127 ni 85. | D4 sin pull-up, sonda desconectada, bus compartido con el TDS. |
 | 04 TDS | A0 entrega lectura estable en solución (y cambia si la sonda entra/sale). | Sonda seca/desconectada, referencia equivocada (`USE_2V56`), módulo sin 5 V/GND o salida > referencia. |
-| 05 Relé | OFF en reset, clic audible y 20 ciclos sin pegarse. | Módulo activo en alto, falta de pull-up/pull-down o contacto pegado. |
+| 05 Relé | LCD muestra el cambio de D44, el módulo hace clic/cambia LED y 20 ciclos sin fallar. | Módulo sin 5 V/GND, `IN` mal conectado, lógica invertida o módulo dañado. |
 | 06 Buzzer/LED | LED enciende y buzzer suena con el patrón pedido. | Buzzer pasivo configurado como activo, polaridad o transistor mal cableado. |
 | 07 Flotadores/flow | El estado cambia al accionar el contacto, sin rebotes. | Contacto NC/NO equivocado, falta de pull-up o cable roto. |
 | 08 Reset | Muestra pulsación y “RESET VALIDO” a los 2 s. | Botón entre VCC y pin, falta de GND o pin equivocado. |
@@ -83,10 +110,10 @@ Los 9 sketchs compilan sin errores con Arduino CLI 1.5.1, core `arduino:avr` 1.8
 |--------|------:|-----------:|
 | 00_i2c_scan | 5 032 B (1 %) | 404 B (4 %) |
 | 01_lcd | 6 632 B (2 %) | 441 B (5 %) |
-| 02_hcsr04 | 5 896 B (2 %) | 200 B (2 %) |
+| 02_hcsr04 | 5 898 B (2 %) | 200 B (2 %) |
 | 03_ds18b20 | 8 126 B (3 %) | 245 B (2 %) |
-| 04_tds_ec | 5 900 B (2 %) | 212 B (2 %) |
-| 05_rele | 3 902 B (1 %) | 197 B (2 %) |
+| 04_tds_ec | 5 090 B (2 %) | 212 B (2 %) |
+| 05_rele | 10 884 B (4 %) | 654 B (7 %) |
 | 06_buzzer_led | 3 582 B (1 %) | 194 B (2 %) |
 | 07_flotadores_flow | 3 694 B (1 %) | 219 B (2 %) |
 | 08_boton_reset | 3 726 B (1 %) | 203 B (2 %) |

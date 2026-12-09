@@ -7,7 +7,7 @@
 // El proyecto tenia varios mapas incompatibles. El confirmado por el
 // usuario (diciembre 2026) es el MAPA 2:
 //
-//   PIN_MAP 2 -> CONFIRMADO: D52/D53 TRIG/ECHO, D4 DS18B20, D13 rele,
+//   PIN_MAP 2 -> CONFIRMADO: D52/D53 TRIG/ECHO, D4 DS18B20, D44 rele,
 //                D20/D21 LCD, A0 EC/TDS. Modulo EC alimentado de 5 V.
 //   PIN_MAP 1 -> README "final": D30/D31 TRIG/ECHO, D6 DS18B20, D2 rele.
 //   PIN_MAP 0 -> mapa antiguo: D2/D3 TRIG/ECHO, D4 DS18B20, D5 rele,
@@ -23,7 +23,7 @@
   #define PIN_TRIG        52
   #define PIN_ECHO        53
   #define PIN_DS18B20     4
-  #define PIN_RELAY       13
+  #define PIN_RELAY       44
   #define PIN_RESET       14   // switch / boton de reset. D14 = TX3: no usar Serial3.
   #define USE_EC_POWER    0
   #define PIN_EC_POWER    255
@@ -57,7 +57,7 @@
 // ============================================================
 #define RELAY_ACTIVE_LOW       1   // JQC-3FF-S-Z: probablemente 1. Con 1, poner
                                    // pull-up externo de 10 kΩ en el pin del relé
-                                   // (D13 con PIN_MAP 2, D2 con PIN_MAP 1,
+                                   // (D44 con PIN_MAP 2, D2 con PIN_MAP 1,
                                    // D5 con PIN_MAP 0).
 #define USE_FLOATS             0   // cambiar a 1 al instalar los 2 flotadores
 #define EC_POWER_ACTIVE_HIGH   1   // Solo aplica con USE_EC_POWER 1 (PIN_MAP 0).
@@ -109,9 +109,9 @@ const unsigned long EC_WARMUP_MS           = 1000;
 //  NIVEL  (calibrar con regla)
 // ============================================================
 const float SENSOR_HEIGHT_CM    = 50.0;  // cara del sensor al fondo
-const float LEVEL_LOW_CM        = 8.0;   // mínimo seguro
-const float LEVEL_HIGH_CM       = 40.0;  // máximo del reservorio
-const float LEVEL_HYST_CM       = 2.0;
+const float LEVEL_LOW_CM        = 37.0;  // por debajo: bomba OFF
+const float LEVEL_HIGH_CM       = 50.0;  // entre LOW y HIGH: bomba ON
+const float LEVEL_HYST_CM       = 1.0;   // histeresis para evitar chatter en el umbral
 const float LEVEL_MIN_VALID_CM  = 2.0;
 const float LEVEL_MAX_VALID_CM  = 200.0;
 
@@ -128,4 +128,4 @@ const float EC_MAX_PLAUSIBLE    = 5000.0;
 //  EEPROM
 // ============================================================
 #define EEPROM_MAGIC    0x48594452UL
-#define EEPROM_VERSION  1
+#define EEPROM_VERSION  2  // v2: umbrales por nivel (OFF<37, ON entre 37 y 50)

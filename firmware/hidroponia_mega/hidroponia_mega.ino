@@ -353,7 +353,7 @@ void initPins() {
   // Pines que en alguno de los mapas fue la entrada del rele. Dejarlos en
   // nivel de reposo evita que un pin flotante active la bomba si el
   // cableado no coincide exactamente con el mapa elegido.
-  const uint8_t relayCandidates[] = {2, 5, 13};
+  const uint8_t relayCandidates[] = {2, 5, 13, 44};
   const uint8_t relayCandidateCount = sizeof(relayCandidates) / sizeof(relayCandidates[0]);
   for (uint8_t i = 0; i < relayCandidateCount; i++) {
     if (relayCandidates[i] != PIN_RELAY) {
@@ -616,13 +616,9 @@ void clearFaults() {
 bool faultConditionStillPresent() {
   if (USE_FLOATS) {
     if (lowLevelActive || highLevelActive) return true;
-  } else {
-    if (!levelReady) return false;
-    if (!levelValid) return true;
-    // Histéresis: no permitir borrar la falla justo en el umbral.
-    if (lastLevelCm < calib.levelLowCm + LEVEL_HYST_CM) return true;
-    if (lastLevelCm > calib.levelHighCm - LEVEL_HYST_CM) return true;
   }
+  // No borrar falla de sensor mientras la lectura siga inválida.
+  if ((faultFlags & FAULT_LEVEL_SENSOR) && levelReady && !levelValid) return true;
   return false;
 }
 
@@ -665,41 +661,62 @@ void updateControl() {
       latchFault(FAULT_HIGH_LEVEL);
       return;
     }
-  } else {
-    if (!levelReady) {
-      state = ST_IDLE;
-      return;
-    }
-
-    if (!levelValid) {
-      // No evaluar umbrales con una lectura vieja. Solo fallar tras
-      // 3 lecturas inválidas consecutivas; mientras tanto, bomba OFF.
-      if (levelFailCount >= 3) {
-        latchFault(FAULT_LEVEL_SENSOR);
-      } else {
-        pumpOff();
-        state = ST_IDLE;
-      }
-      return;
-    }
-
-    if (lastLevelCm < calib.levelLowCm) {
-      if (!lowLevelCandidate) {
-        lowLevelCandidate = true;
-        lowLevelSince = millis();
-      } else if (millis() - lowLevelSince >= LOW_LEVEL_CONFIRM_MS) {
-        latchFault(FAULT_LOW_LEVEL);
-        return;
-      }
-    } else {
-      lowLevelCandidate = false;
-    }
-
-    if (lastLevelCm > calib.levelHighCm) {
-      latchFault(FAULT_HIGH_LEVEL);
-      return;
-    }
   }
+
+  if (!levelReady) {
+    pumpOff();
+    state = ST_IDLE;
+    return;
+  }
+
+  if (!levelValid) {
+    // No evaluar umbrales con una lectura vieja. Solo fallar tras
+    // 3 lecturas inválidas consecutivas; mientras tanto, bomba OFF.
+    if (levelFailCount >= 3) {
+      latchFault(FAULT_LEVEL_SENSOR);
+    } else {
+      pumpOff();
+      state = ST_IDLE;
+    }
+    return;
+  }
+
+  // Control por nivel ultrasónico:
+  // - nivel < 37 cm  -> bomba OFF
+  // - 37 cm < nivel < 50 cm -> bomba ON
+  // Se usa LEVEL_HYST_CM para evitar chatter alrededor del umbral bajo.
+  const float onThreshold  = calib.levelLowCm;   // 37 cm por defecto
+  const float offThreshold = calib.levelLowCm - LEVEL_HYST_CM;
+  const float maxOnLevel   = calib.levelHighCm;  // 50 cm por defecto
+
+  bool wantPumpOn = pumpRunning;
+  if (lastLevelCm < offThreshold) {
+    wantPumpOn = false;
+  } else if (lastLevelCm > onThreshold && lastLevelCm < maxOnLevel) {
+    wantPumpOn = true;
+  } else if (lastLevelCm >= maxOnLevel) {
+    wantPumpOn = false;
+  }
+
+  if (!wantPumpOn) {
+    pumpOff();
+    state = ST_IDLE;
+    return;
+  }
+
+  if (!firstCycleDone && (millis() - bootTime < STARTUP_GRACE_MS)) {
+    pumpOff();
+    state = ST_IDLE;
+    return;
+  }
+
+  if (millis() - pumpStop < PUMP_MIN_OFF_MS) {
+    state = ST_IDLE;
+    return;
+  }
+
+  pumpOn();
+  firstCycleDone = true;
 
 #if USE_FLOW_SWITCH
   if (pumpRunning && (millis() - pumpStart > FLOW_GRACE_MS)) {
@@ -717,29 +734,7 @@ void updateControl() {
     return;
   }
 
-  if (pumpRunning) {
-    if (millis() - pumpStart >= IRRIGATION_ON_MS) {
-      pumpOff();
-      state = ST_IDLE;
-    } else {
-      state = ST_IRRIGATING;
-    }
-  } else {
-    if (!firstCycleDone && (millis() - bootTime < STARTUP_GRACE_MS)) {
-      state = ST_IDLE;
-      return;
-    }
-
-    bool offOk = firstCycleDone ? (millis() - pumpStop >= IRRIGATION_OFF_MS) : true;
-
-    if (offOk && (millis() - pumpStop >= PUMP_MIN_OFF_MS)) {
-      pumpOn();
-      firstCycleDone = true;
-      state = ST_IRRIGATING;
-    } else {
-      state = ST_IDLE;
-    }
-  }
+  state = pumpRunning ? ST_IRRIGATING : ST_IDLE;
 }
 
 // ============================================================
@@ -941,8 +936,8 @@ void printHelp() {
   Serial.println(F("  s              estado"));
   Serial.println(F("  d              valores crudos"));
   Serial.println(F("  l <cm>         altura sensor-fondo"));
-  Serial.println(F("  a <cm>         nivel bajo"));
-  Serial.println(F("  b <cm>         nivel alto"));
+  Serial.println(F("  a <cm>         umbral OFF (nivel bajo, por defecto 37)"));
+  Serial.println(F("  b <cm>         umbral max ON (nivel alto, por defecto 50)"));
   Serial.println(F("  e <slope> <off> calibracion EC"));
   Serial.println(F("  x              reset calibracion"));
   Serial.println(F("  r              borrar fallas"));
@@ -996,8 +991,8 @@ void updateSerial() {
 
     case 'L': {
       float v = strtod(p, &end);
-      if (end == p || !isfinite(v) || v < 10.0 || v > 500.0 || v <= calib.levelHighCm) {
-        Serial.println(F("Uso: l <altura_cm>, mayor que nivel alto"));
+      if (end == p || !isfinite(v) || v < 10.0 || v > 500.0 || v < calib.levelHighCm) {
+        Serial.println(F("Uso: l <altura_cm>, >= nivel alto"));
       } else {
         calib.sensorHeightCm = v;
         saveCalibration();
