@@ -27,10 +27,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
-
-// Mensajes para condiciones especiales
-#define L_MSG_TEMP_ALTA   "Temp alta"
-#define L_MSG_EC_ALTA     "EC alta"
 #include <math.h>
 
 #include "config.h"
@@ -39,6 +35,10 @@
 //  OBJETOS
 // ============================================================
 LiquidCrystal_I2C lcd(LCD_ADDR, LCD_COLS, LCD_ROWS);
+bool lcdReady = false;
+uint8_t lcdAddr = 0;
+unsigned long lastLcdInitTry = 0;
+unsigned long lastLcdCheck = 0;
 OneWire oneWire(PIN_DS18B20);
 DallasTemperature sensors(&oneWire);
 
@@ -110,7 +110,7 @@ unsigned long safetyReleaseSince = 0;
 unsigned long lowLevelSince = 0;
 
 bool lowLevelCandidate = false;
-uint8_t lcdMessage = 0;  // 0 = ninguno, 1 = temp alta, 2 = EC alta
+uint8_t blockReason = 0;  // 0 = ninguno, 1 = temp alta, 2 = EC alta
 
 // ============================================================
 //  ENTRADAS CON DEBOUNCE
@@ -180,6 +180,10 @@ void updateControl();
 
 void updateLCD();
 void lcdLine(uint8_t row, const char* text);
+uint8_t lcdFindAddress();
+bool lcdPing(uint8_t addr);
+bool lcdInitAt(uint8_t addr);
+void lcdService();
 const char* faultText();
 const char* faultTextFor(uint16_t flags);
 const char* stateText();
@@ -192,6 +196,70 @@ void scanI2C();
 
 uint8_t relayOffLevel();
 uint8_t relayOnLevel();
+
+// ============================================================
+//  LCD I2C: deteccion, init y recuperacion
+// ============================================================
+uint8_t lcdFindAddress() {
+  const uint8_t candidatos[] = {0x27, 0x3F};
+  // El backpack PCF8574 tarda unos ms en responder despues del encendido.
+  // Reintentar evita el falso "no detectado" que dejaba la LCD en blanco.
+  for (uint8_t intento = 0; intento < 3; intento++) {
+    wdt_reset();
+    for (uint8_t i = 0; i < sizeof(candidatos); i++) {
+      Wire.beginTransmission(candidatos[i]);
+      if (Wire.endTransmission() == 0) return candidatos[i];
+    }
+    delay(100);
+  }
+  return 0;
+}
+
+bool lcdPing(uint8_t addr) {
+  Wire.beginTransmission(addr);
+  return Wire.endTransmission() == 0;
+}
+
+bool lcdInitAt(uint8_t addr) {
+  wdt_reset();
+  lcd = LiquidCrystal_I2C(addr, LCD_COLS, LCD_ROWS);
+  lcd.init();        // incluye la secuencia de arranque del HD44780 (~1 s)
+  wdt_reset();
+  lcd.backlight();
+  lcd.display();
+  lcd.clear();
+  wdt_reset();
+  return lcdPing(addr);
+}
+
+void lcdService() {
+  wdt_reset();
+  if (lcdReady) {
+    // Vigilar el backpack: si deja de responder (ruido del rele/bomba),
+    // se vuelve a inicializar en lugar de quedar en blanco para siempre.
+    if (millis() - lastLcdCheck < 5000) return;
+    lastLcdCheck = millis();
+    if (!lcdPing(lcdAddr)) {
+      lcdReady = false;
+      Serial.println(F("LCD sin respuesta: reiniciando"));
+    }
+    return;
+  }
+
+  if (millis() - lastLcdInitTry < 2000) return;
+  lastLcdInitTry = millis();
+
+  uint8_t addr = lcdFindAddress();
+  if (addr == 0) return;
+
+  if (lcdInitAt(addr)) {
+    lcdAddr = addr;
+    lcdReady = true;
+    Serial.print(F("LCD recuperado en 0x"));
+    if (addr < 16) Serial.print('0');
+    Serial.println(addr, HEX);
+  }
+}
 
 // ============================================================
 //  SETUP
@@ -221,23 +289,20 @@ void setup() {
   Serial.println(PIN_MAP);
 
   Wire.begin();
-  // Confirmar dirección del LCD igual que la prueba 01
-  uint8_t lcdAddr = 0;
-  const uint8_t candidatos[] = {0x27, 0x3F};
-  for (uint8_t i = 0; i < sizeof(candidatos); i++) {
-    Wire.beginTransmission(candidatos[i]);
-    if (Wire.endTransmission() == 0) {
-      lcdAddr = candidatos[i];
-      break;
-    }
-  }
+  // El backpack necesita tiempo tras el encendido; sin esta espera la
+  // deteccion fallaba y la LCD quedaba en blanco.
+  delay(500);
+  lcdAddr = lcdFindAddress();
   if (lcdAddr == 0) {
-    Serial.println(F("LCD no detectado en 0x27 ni 0x3F"));
-    // Seguir igual: intentar init() de todos modos; el backlight puede quedar encendido.
+    Serial.println(F("LCD no detectado en 0x27 ni 0x3F; se reintenta en el loop"));
   } else {
     Serial.print(F("LCD en 0x"));
     if (lcdAddr < 16) Serial.print('0');
     Serial.println(lcdAddr, HEX);
+    lcdReady = lcdInitAt(lcdAddr);
+    if (!lcdReady) {
+      Serial.println(F("LCD no responde tras init(); se reintenta en el loop"));
+    }
   }
 
   initPins();
@@ -248,15 +313,6 @@ void setup() {
   Serial.println(safetyActive ? F("ACTIVADO (bomba OFF)") : F("libre"));
   wdt_reset();
 
-  if (lcdAddr > 0) {
-    lcd = LiquidCrystal_I2C(lcdAddr, LCD_COLS, LCD_ROWS);
-    lcd.init();
-    lcd.backlight();
-  } else {
-    // LCD no encontrado: apagar backlight y seguir funcionando solo por serial
-    digitalWrite(PIN_BUZZER, LOW);
-    noTone(PIN_BUZZER);
-  }
   wdt_reset();
 
   sensors.begin();
@@ -292,29 +348,32 @@ void setup() {
     faultFlags |= FAULT_WATCHDOG;
   }
 
-  lcd.clear();
-  lcd.setCursor(0, 0);
-  lcd.print(F("Hidroponia MEGA"));
-  lcd.setCursor(0, 1);
-  lcd.print(F("Iniciando..."));
+  if (lcdReady) {
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print(F("Hidroponia MEGA"));
+    lcd.setCursor(0, 1);
+    lcd.print(F("Iniciando..."));
 
 #if LCD_ROWS >= 4
-  lcd.setCursor(0, 2);
-  lcd.print(F("Mapa pines "));
-  lcd.print((int)PIN_MAP);
-  lcd.setCursor(0, 3);
-  lcd.print(USE_FLOATS ? F("Flotadores OK") : F("SIN FLOTADORES"));
+    lcd.setCursor(0, 2);
+    lcd.print(F("Mapa pines "));
+    lcd.print((int)PIN_MAP);
+    lcd.setCursor(0, 3);
+    lcd.print(USE_FLOATS ? F("Flotadores OK") : F("SIN FLOTADORES"));
 #endif
 
-  delay(1500);
-  wdt_reset();
-  lcd.clear();
+    delay(1500);
+    wdt_reset();
+    lcd.clear();
 
-  // Dibujar la pantalla principal de inmediato, sin esperar los 500 ms
-  // del loop ni la primera lectura del HC-SR04. Si el LCD sigue en blanco
-  // despues de esto, el problema es de contraste/direccion I2C.
-  updateLCD();
-  Serial.println(F("LCD: pantalla principal dibujada"));
+    // Dibujar la pantalla principal de inmediato, sin esperar los 500 ms
+    // del loop ni la primera lectura del HC-SR04.
+    updateLCD();
+    Serial.println(F("LCD: pantalla principal dibujada"));
+  } else {
+    Serial.println(F("LCD: sin pantalla; se reintenta cada 2 s"));
+  }
 
   wdt_enable(WDTO_2S);
   wdt_reset();
@@ -378,6 +437,7 @@ void loop() {
 
   if (millis() - lastLCD >= LCD_INTERVAL_MS) {
     lastLCD = millis();
+    lcdService();
     updateLCD();
   }
 
@@ -709,6 +769,8 @@ void updateSafetySwitch() {
 }
 
 void updateControl() {
+  blockReason = 0;
+
   // Prioridad maxima: switch de seguridad. Todo apagado.
   if (safetyActive) {
     pumpOff();
@@ -722,22 +784,19 @@ void updateControl() {
     return;
   }
 
-  // Nuevo: Verificar temperatura muy alta (> 28°C)
+  // Temperatura muy alta (> 28 C): no bombear.
   if (lastTempC > 28.0) {
     pumpOff();
-    // Mostrar mensaje en LCD y serial
-    lcdMessage = L_MSG_TEMP_ALTA;
+    blockReason = 1;
     state = ST_IDLE;
     return;
   }
 
-  // Nuevo: Verificar EC muy alta (agua alta en nutrientes)
-  // EC en µS/cm; threshold 800 µS/cm = 0.8 mS/cm
-  // El usuario quiere que no se bombee si el EC supera este valor
+  // EC muy alta (agua con exceso de nutrientes): no bombear.
+  // EC en uS/cm; 800 uS/cm = 0,8 mS/cm.
   if (lastEC > 800.0) {
     pumpOff();
-    // Mostrar mensaje en LCD y serial
-    lcdMessage = L_MSG_EC_ALTA;
+    blockReason = 2;
     state = ST_IDLE;
     return;
   }
@@ -894,7 +953,26 @@ void scanI2C() {
   Serial.println();
 }
 
+// Devuelve true si hay un proximo riego programado y deja los segundos
+// que faltan en *secs. Si la bomba esta encendida, suma lo que le queda
+// de pulso mas la pausa completa.
+bool nextIrrigationSeconds(unsigned long* secs) {
+  if (pumpRunning) {
+    unsigned long elapsed = millis() - pumpStart;
+    unsigned long remPump = (elapsed < IRRIGATION_ON_MS) ? (IRRIGATION_ON_MS - elapsed) : 0;
+    *secs = (remPump + IRRIGATION_OFF_MS + 999UL) / 1000UL;
+    return true;
+  }
+  if (firstCycleDone) {
+    unsigned long elapsed = millis() - pumpStop;
+    *secs = (elapsed < IRRIGATION_OFF_MS) ? ((IRRIGATION_OFF_MS - elapsed + 999UL) / 1000UL) : 0;
+    return true;
+  }
+  return false;
+}
+
 void lcdLine(uint8_t row, const char* text) {
+  if (!lcdReady) return;
   char buf[LCD_COLS + 1];
   snprintf(buf, sizeof(buf), "%-*s", LCD_COLS, text);
   lcd.setCursor(0, row);
@@ -902,6 +980,8 @@ void lcdLine(uint8_t row, const char* text) {
 }
 
 void updateLCD() {
+  if (!lcdReady) return;
+
   char line[LCD_COLS + 1];
   char levelStr[8], tempStr[10], ecStr[8], tdsStr[8];
 
@@ -910,12 +990,25 @@ void updateLCD() {
   dtostrf(lastEC, 5, 0, ecStr);
   dtostrf(lastTDS, 5, 0, tdsStr);
 
-  bool anyWarning = (warnTemp || warnEC || warnLevel);
+  // Cuenta regresiva al proximo riego.
+  unsigned long nextSec = 0;
+  bool haveNext = nextIrrigationSeconds(&nextSec);
 
-  // Fila 0: tiempo y estado, igual que el resumen del serial
-  // (IDLE / RIEGO / FALLA / SEGURIDAD).
-  snprintf(line, sizeof(line), "[%lus] %s%s",
-           millis() / 1000UL, stateText(), anyWarning ? " !" : "");
+  // Fila 0: estado y cuenta regresiva (reemplaza el contador de uptime).
+  if (safetyActive) {
+    snprintf(line, sizeof(line), "SEGURIDAD");
+  } else if (faultFlags) {
+    snprintf(line, sizeof(line), "FALLA");
+  } else if (!levelReady || !levelValid) {
+    snprintf(line, sizeof(line), "SIN NIVEL");
+  } else if (lastLevelCm <= calib.levelLowCm || lastLevelCm >= calib.levelHighCm) {
+    snprintf(line, sizeof(line), "ESPERA NIVEL");
+  } else if (!haveNext) {
+    snprintf(line, sizeof(line), "INICIANDO...");
+  } else {
+    snprintf(line, sizeof(line), "%s %02lu:%02lu",
+             stateText(), nextSec / 60UL, nextSec % 60UL);
+  }
   lcdLine(0, line);
 
   // Fila 1: nivel.
@@ -927,33 +1020,20 @@ void updateLCD() {
   snprintf(line, sizeof(line), "T %sC  EC %s", tempStr, ecStr);
   lcdLine(2, line);
 
-  // Fila 3: mensaje especial si aplica (temp alta o EC alta)
-  if (lcdMessage == 1) {
-    snprintf(line, sizeof(line), "%s", L_MSG_TEMP_ALTA);
-    lcdMessage = 0; // Se muestra una vez y se borra
-  } else if (lcdMessage == 2) {
-    snprintf(line, sizeof(line), "%s", L_MSG_EC_ALTA);
-    lcdMessage = 0; // Se muestra una vez y se borra
+#if LCD_ROWS >= 4
+  // Fila 3: motivo del bloqueo o estado de la bomba.
+  if (blockReason == 1) {
+    snprintf(line, sizeof(line), "TEMP ALTA: no riega");
+  } else if (blockReason == 2) {
+    snprintf(line, sizeof(line), "EC ALTA: no riega");
   } else if (faultFlags) {
     snprintf(line, sizeof(line), "FALLA: %s", faultText());
   } else {
     snprintf(line, sizeof(line), "Bomba %s TDS %s",
              pumpRunning ? "ON" : "OFF", tdsStr);
   }
-#if LCD_ROWS >= 4
   lcdLine(3, line);
-#else
-  // Si solo son 2 filas, mostramos el mensaje en la fila 3 si aplica
-  // (o lo omitimos si el hardware tiene 2 filas)
 #endif
-
-  // Latido visible: confirma que el loop sigue refrescando el LCD aunque
-  // los sensores todavia no den lecturas validas.
-  static const char beatChars[4] = {'|', '/', '-', '\\'};
-  static uint8_t beat = 0;
-  lcd.setCursor(LCD_COLS - 1, LCD_ROWS - 1);
-  lcd.print(beatChars[beat & 0x03]);
-  beat++;
 }
 
 void updateAlarm() {
@@ -987,9 +1067,18 @@ void updateAlarm() {
 //  SERIAL / CALIBRACIÓN
 // ============================================================
 void printBrief() {
+  unsigned long proxSec = 0;
+  char proxBuf[10];
+  if (nextIrrigationSeconds(&proxSec)) {
+    snprintf(proxBuf, sizeof(proxBuf), "%02lu:%02lu", proxSec / 60UL, proxSec % 60UL);
+  } else {
+    snprintf(proxBuf, sizeof(proxBuf), "--:--");
+  }
+
   Serial.print('[');
-  Serial.print(millis() / 1000UL);
-  Serial.print(F("s] "));
+  Serial.print(F("prox "));
+  Serial.print(proxBuf);
+  Serial.print(F("] "));
   Serial.print(stateText());
   Serial.print(F(" | niv "));
   if (levelValid) {
@@ -1004,6 +1093,11 @@ void printBrief() {
   Serial.print(lastEC, 0);
   Serial.print(F(" | bomba "));
   Serial.print(pumpRunning ? F("ON") : F("OFF"));
+  if (blockReason == 1) {
+    Serial.print(F(" | BLOQUEO temp alta"));
+  } else if (blockReason == 2) {
+    Serial.print(F(" | BLOQUEO EC alta"));
+  }
   if (faultFlags) {
     Serial.print(F(" | FALLA "));
     Serial.print(faultText());
