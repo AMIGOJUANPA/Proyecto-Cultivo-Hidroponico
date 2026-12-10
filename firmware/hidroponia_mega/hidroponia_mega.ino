@@ -39,6 +39,7 @@ bool lcdReady = false;
 uint8_t lcdAddr = 0;
 unsigned long lastLcdInitTry = 0;
 unsigned long lastLcdCheck = 0;
+char lcdPrevRow[4][LCD_COLS + 1] = {{0}};  // para eco por serial solo al cambiar
 OneWire oneWire(PIN_DS18B20);
 DallasTemperature sensors(&oneWire);
 
@@ -248,17 +249,10 @@ bool lcdInitAt(uint8_t addr) {
 
 void lcdService() {
   wdt_reset();
-  if (lcdReady) {
-    // Vigilar el backpack: si deja de responder (ruido del rele/bomba),
-    // se vuelve a inicializar en lugar de quedar en blanco para siempre.
-    if (millis() - lastLcdCheck < 5000) return;
-    lastLcdCheck = millis();
-    if (!lcdPing(lcdAddr)) {
-      lcdReady = false;
-      Serial.println(F("LCD sin respuesta: reiniciando"));
-    }
-    return;
-  }
+  // Si ya esta lista, no se toca: se dibuja en cada refresco. No se hace
+  // ping ni reinit periodicamente para no borrar la pantalla por un ACK
+  // dudoso (era la causa de que quedara en blanco a ratos).
+  if (lcdReady) return;
 
   if (millis() - lastLcdInitTry < 2000) return;
   lastLcdInitTry = millis();
@@ -303,9 +297,6 @@ void setup() {
   Serial.println(PIN_MAP);
 
   Wire.begin();
-  // Evita que un cuelgue del bus I2C (ruido del relé/bomba) bloquee el
-  // loop y provoque un reset por watchdog.
-  Wire.setWireTimeout(25000, true);
 
   // El backpack necesita tiempo tras el encendido; sin esta espera la
   // deteccion fallaba y la LCD quedaba en blanco.
@@ -1094,6 +1085,7 @@ void updateLCD() {
   if (!lcdReady || lcd == nullptr) return;
 
   char line[LCD_COLS + 1];
+  char rows[4][LCD_COLS + 1];
 
   // Cuenta regresiva al proximo riego, igual que el log serial.
   unsigned long nextSec = 0;
@@ -1127,25 +1119,34 @@ void updateLCD() {
       snprintf(line, sizeof(line), "%s", stateText());
     }
   }
-  lcdLine(0, line);
+  strncpy(rows[0], line, LCD_COLS);
+  rows[0][LCD_COLS] = '\0';
 
-  // Fila 1: nivel.
+  // Fila 1: nivel. Se formatea con enteros: en AVR snprintf("%f") no
+  // imprime floats (sale "?"), asi que se evita por completo.
   if (levelValid) {
-    snprintf(line, sizeof(line), "niv %.1fcm", lastLevelCm);
+    long l10 = (long)(lastLevelCm * 10.0 + 0.5);
+    snprintf(line, sizeof(line), "niv %ld.%ldcm", l10 / 10, l10 % 10);
   } else {
     snprintf(line, sizeof(line), "niv ---");
   }
-  lcdLine(1, line);
+  strncpy(rows[1], line, LCD_COLS);
+  rows[1][LCD_COLS] = '\0';
 
-  // Fila 2: temperatura y EC.
+  // Fila 2: temperatura (2 decimales) y EC, tambien con enteros.
   if (warnTemp) {
-    snprintf(line, sizeof(line), "T --.--C | EC %.0f", lastEC);
+    snprintf(line, sizeof(line), "T --.--C | EC %ld", (long)(lastEC + 0.5));
   } else {
-    snprintf(line, sizeof(line), "T %.2fC | EC %.0f", lastTempC, lastEC);
+    long t100 = (long)(lastTempC * 100.0 + (lastTempC >= 0.0 ? 0.5 : -0.5));
+    long whole = t100 / 100;
+    long frac = t100 % 100;
+    if (frac < 0) frac = -frac;
+    snprintf(line, sizeof(line), "T %ld.%02ldC | EC %ld",
+             whole, frac, (long)(lastEC + 0.5));
   }
-  lcdLine(2, line);
+  strncpy(rows[2], line, LCD_COLS);
+  rows[2][LCD_COLS] = '\0';
 
-#if LCD_ROWS >= 4
   // Fila 3: estado de la bomba o motivo del bloqueo.
   if (draining) {
     snprintf(line, sizeof(line), "bomba %s VACIANDO",
@@ -1157,8 +1158,22 @@ void updateLCD() {
   } else {
     snprintf(line, sizeof(line), "bomba %s", pumpRunning ? "ON" : "OFF");
   }
-  lcdLine(3, line);
-#endif
+  strncpy(rows[3], line, LCD_COLS);
+  rows[3][LCD_COLS] = '\0';
+
+  // Volcar a la LCD y avisar por serial solo cuando cambia una fila.
+  uint8_t nRows = (LCD_ROWS < 4) ? LCD_ROWS : 4;
+  for (uint8_t r = 0; r < nRows; r++) {
+    lcdLine(r, rows[r]);
+    if (strcmp(rows[r], lcdPrevRow[r]) != 0) {
+      Serial.print(F("LCD"));
+      Serial.print(r);
+      Serial.print(F(": "));
+      Serial.println(rows[r]);
+      strncpy(lcdPrevRow[r], rows[r], LCD_COLS);
+      lcdPrevRow[r][LCD_COLS] = '\0';
+    }
+  }
 }
 
 void updateAlarm() {
