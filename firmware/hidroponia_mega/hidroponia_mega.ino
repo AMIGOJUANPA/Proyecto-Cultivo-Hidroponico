@@ -39,7 +39,6 @@ bool lcdReady = false;
 uint8_t lcdAddr = 0;
 unsigned long lastLcdInitTry = 0;
 unsigned long lastLcdCheck = 0;
-char lcdPrevRow[4][LCD_COLS + 1] = {{0}};  // para eco por serial solo al cambiar
 OneWire oneWire(PIN_DS18B20);
 DallasTemperature sensors(&oneWire);
 
@@ -1095,8 +1094,22 @@ bool nextIrrigationSeconds(unsigned long* secs) {
 
 void lcdLine(uint8_t row, const char* text) {
   if (!lcdReady || lcd == nullptr) return;
+
+  // avr-libc NO soporta el ancho variable: snprintf("%-*s", ...) ABORTA la
+  // salida y deja el buffer vacio. Por eso el log no se veia en la LCD
+  // (la pantalla de arranque si, porque usa lcd->print directo). El relleno
+  // a 20 columnas se hace a mano, sin printf.
   char buf[LCD_COLS + 1];
-  snprintf(buf, sizeof(buf), "%-*s", LCD_COLS, text);
+  uint8_t len = 0;
+  while (text[len] != '\0' && len < LCD_COLS) {
+    buf[len] = text[len];
+    len++;
+  }
+  while (len < LCD_COLS) {
+    buf[len++] = ' ';
+  }
+  buf[LCD_COLS] = '\0';
+
   lcd->setCursor(0, row);
   lcd->print(buf);
 }
@@ -1204,18 +1217,11 @@ void updateLCD() {
   strncpy(rows[3], line, LCD_COLS);
   rows[3][LCD_COLS] = '\0';
 
-  // Volcar a la LCD y avisar por serial solo cuando cambia una fila.
+  // Volcar las filas a la LCD. Sin eco por serial: el log ya lo imprime
+  // printBrief() cada 2 s.
   uint8_t nRows = (LCD_ROWS < 4) ? LCD_ROWS : 4;
   for (uint8_t r = 0; r < nRows; r++) {
     lcdLine(r, rows[r]);
-    if (strcmp(rows[r], lcdPrevRow[r]) != 0) {
-      Serial.print(F("LCD"));
-      Serial.print(r);
-      Serial.print(F(": "));
-      Serial.println(rows[r]);
-      strncpy(lcdPrevRow[r], rows[r], LCD_COLS);
-      lcdPrevRow[r][LCD_COLS] = '\0';
-    }
   }
 }
 

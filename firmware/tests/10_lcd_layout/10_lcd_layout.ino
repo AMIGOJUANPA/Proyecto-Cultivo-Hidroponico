@@ -46,7 +46,15 @@ uint8_t buscarLcd() {
 
 void escribirFila(uint8_t fila, const char* texto) {
   char buf[LCD_COLS + 1];
-  snprintf(buf, sizeof(buf), "%-*s", LCD_COLS, texto);
+  // avr-libc no soporta el ancho variable ("%-*s"): aborta la salida.
+  // Relleno manual a LCD_COLS columnas.
+  uint8_t len = 0;
+  while (texto[len] != '\0' && len < LCD_COLS) {
+    buf[len] = texto[len];
+    len++;
+  }
+  while (len < LCD_COLS) buf[len++] = ' ';
+  buf[LCD_COLS] = '\0';
   lcd->setCursor(0, fila);
   lcd->print(buf);
 }
