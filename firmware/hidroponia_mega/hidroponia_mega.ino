@@ -110,6 +110,7 @@ unsigned long safetyReleaseSince = 0;
 unsigned long lowLevelSince = 0;
 
 bool lowLevelCandidate = false;
+bool draining = false;   // vaciado automatico por nivel alto (45 -> 42 cm)
 uint8_t blockReason = 0;  // 0 = ninguno, 1 = temp alta, 2 = EC alta
 
 // ============================================================
@@ -597,9 +598,39 @@ bool calibrationPlausible() {
 void loadCalibration() {
   EEPROM.get(0, calib);
   uint16_t crc = crc16((const uint8_t*)&calib, offsetof(Calibration, crc));
-  bool invalid = (calib.magic != EEPROM_MAGIC) ||
+  bool crcValid = (calib.magic == EEPROM_MAGIC) && (calib.crc == crc);
+
+  // Migracion v3 -> v4: conserva la calibracion EC y la altura del sensor,
+  // pero fuerza el nuevo maximo de nivel (45 cm). Evita que un valor viejo
+  // de 50 cm guardado en EEPROM pise el cambio.
+  if (crcValid && calib.version == 3) {
+    calib.version = EEPROM_VERSION;
+    calib.levelHighCm = LEVEL_HIGH_CM;
+    if (calib.levelLowCm >= calib.levelHighCm) {
+      calib.levelLowCm = LEVEL_LOW_CM;
+    }
+    if (calibrationPlausible()) {
+      saveCalibration();
+      Serial.println(F("Calibracion v4: nivel alto 45 cm"));
+      return;
+    }
+  }
+
+  // Si ya es v4 pero el maximo quedo por encima de 45, corregirlo.
+  if (crcValid && calib.version == EEPROM_VERSION && calib.levelHighCm > LEVEL_HIGH_CM) {
+    calib.levelHighCm = LEVEL_HIGH_CM;
+    if (calib.levelLowCm >= calib.levelHighCm) {
+      calib.levelLowCm = LEVEL_LOW_CM;
+    }
+    if (calibrationPlausible()) {
+      saveCalibration();
+      Serial.println(F("Calibracion: nivel alto limitado a 45 cm"));
+      return;
+    }
+  }
+
+  bool invalid = !crcValid ||
                  (calib.version != EEPROM_VERSION) ||
-                 (calib.crc != crc) ||
                  !calibrationPlausible();
   if (invalid) {
     resetCalibrationDefaults();
@@ -823,23 +854,7 @@ void updateControl() {
     return;
   }
 
-  // Temperatura muy alta (> 28 C): no bombear.
-  if (lastTempC > 28.0) {
-    pumpOff();
-    blockReason = 1;
-    state = ST_IDLE;
-    return;
-  }
-
-  // EC muy alta (agua con exceso de nutrientes): no bombear.
-  // EC en uS/cm; 800 uS/cm = 0,8 mS/cm.
-  if (lastEC > 800.0) {
-    pumpOff();
-    blockReason = 2;
-    state = ST_IDLE;
-    return;
-  }
-
+  // Flotadores (si se instalan): seguridad fisica primero.
   if (USE_FLOATS) {
     if (lowLevelActive) {
       latchFault(FAULT_LOW_LEVEL);
@@ -869,12 +884,67 @@ void updateControl() {
     return;
   }
 
-  // Control por nivel ultrasónico (revisado cada LEVEL_INTERVAL_MS):
-  // - nivel < umbral bajo (40 cm por defecto) -> bomba OFF
-  // - nivel > umbral bajo y < umbral alto     -> riega 60 s y espera 10 min
-  // - nivel >= umbral alto (50 cm)            -> bomba OFF
+  // Control por nivel ultrasonico (revisado cada LEVEL_INTERVAL_MS):
+  // - nivel < 40 cm                    -> bomba OFF
+  // - nivel entre 40 y 45 cm           -> riego por ciclos
+  // - nivel >= 45 cm                   -> vaciado continuo hasta 42 cm
   const float minLevel = calib.levelLowCm;   // 40 cm por defecto
-  const float maxLevel = calib.levelHighCm;  // 50 cm por defecto
+  const float maxLevel = calib.levelHighCm;  // 45 cm por defecto
+  const float drainTo = LEVEL_DRAIN_TO_CM;   // 42 cm
+
+  // Modo vaciado: se activa al llegar/superar el maximo y se mantiene
+  // hasta bajar al objetivo. Tiene prioridad sobre la pausa, la
+  // temperatura y el EC: es una accion de proteccion por exceso de agua.
+  if (lastLevelCm >= maxLevel && !draining) {
+    draining = true;
+    Serial.println(F("NIVEL ALTO: vaciando hasta 42 cm"));
+  }
+
+  if (draining) {
+    if (lastLevelCm <= drainTo) {
+      draining = false;
+      pumpOff();
+      pumpStop = millis();
+      lastLevelBeforePause = lastLevelCm;
+      firstCycleDone = true;   // la pausa de 10 min empieza ahora
+      state = ST_IDLE;
+      Serial.println(F("Vaciado completo: nivel en 42 cm"));
+      return;
+    }
+
+    if (!pumpRunning) pumpOn();
+    if (pumpRunning) {
+      // Proteccion: si el nivel no baja, no dejar la bomba encendida
+      // indefinidamente.
+      if (millis() - pumpStart >= PUMP_MAX_ON_MS) {
+        latchFault(FAULT_MAX_RUN);
+        return;
+      }
+      state = ST_IRRIGATING;
+      return;
+    }
+
+    state = ST_IDLE;
+    return;
+  }
+
+  // Temperatura muy alta (> 28 C): no bombear.
+  if (lastTempC > 28.0) {
+    pumpOff();
+    blockReason = 1;
+    state = ST_IDLE;
+    return;
+  }
+
+  // EC muy alta (agua con exceso de nutrientes): no bombear.
+  // EC en uS/cm; 800 uS/cm = 0,8 mS/cm.
+  if (lastEC > 800.0) {
+    pumpOff();
+    blockReason = 2;
+    state = ST_IDLE;
+    return;
+  }
+
   const bool levelNeedsWater = (lastLevelCm > minLevel && lastLevelCm < maxLevel);
 
   if (!levelNeedsWater) {
@@ -890,7 +960,7 @@ void updateControl() {
   }
 
   if (pumpRunning) {
-    // Lleva 60 s regando: parar para revisar nivel en la próxima lectura.
+    // Lleva 30 s regando: parar para revisar nivel en la próxima lectura.
     if (millis() - pumpStart >= IRRIGATION_ON_MS) {
       pumpOff();
       // Guardar nivel antes de la pausa de 10 min, para comparar después.
@@ -902,7 +972,7 @@ void updateControl() {
     // Pausa de 10 min entre riegos. Al terminar la pausa,
     // comparar el nivel actual con el guardado antes de la pausa.
     // Si bajo al menos 2 cm, se considera que niveló y se reanuda normal.
-    // Si no bajo 2 cm, hacer otro pulso de 60 s y repetir la pausa de 10 min.
+    // Si no bajo 2 cm, hacer otro pulso de 30 s y repetir la pausa de 10 min.
     if (firstCycleDone && (millis() - pumpStop < IRRIGATION_OFF_MS)) {
       state = ST_IDLE;
       return;
@@ -920,7 +990,7 @@ void updateControl() {
         pumpOn();
         firstCycleDone = true;
       } else {
-        // No bajo 2 cm: otro pulso de 60 s. Al parar la bomba se
+        // No bajo 2 cm: otro pulso de 30 s. Al parar la bomba se
         // actualiza pumpStop y empieza de nuevo la pausa de 10 min.
         pumpOn();
         firstCycleDone = true;
@@ -996,6 +1066,7 @@ void scanI2C() {
 // que faltan en *secs. Si la bomba esta encendida, suma lo que le queda
 // de pulso mas la pausa completa.
 bool nextIrrigationSeconds(unsigned long* secs) {
+  if (draining) return false;   // vaciado continuo: no hay proximo riego
   if (pumpRunning) {
     unsigned long elapsed = millis() - pumpStart;
     unsigned long remPump = (elapsed < IRRIGATION_ON_MS) ? (IRRIGATION_ON_MS - elapsed) : 0;
@@ -1040,6 +1111,8 @@ void updateLCD() {
     snprintf(line, sizeof(line), "FALLA");
   } else if (!levelReady || !levelValid) {
     snprintf(line, sizeof(line), "SIN NIVEL");
+  } else if (draining) {
+    snprintf(line, sizeof(line), "VACIANDO 42cm");
   } else if (lastLevelCm <= calib.levelLowCm || lastLevelCm >= calib.levelHighCm) {
     snprintf(line, sizeof(line), "ESPERA NIVEL");
   } else if (!haveNext) {
@@ -1061,7 +1134,9 @@ void updateLCD() {
 
 #if LCD_ROWS >= 4
   // Fila 3: motivo del bloqueo o estado de la bomba.
-  if (blockReason == 1) {
+  if (draining) {
+    snprintf(line, sizeof(line), "Vaciando a 42cm");
+  } else if (blockReason == 1) {
     snprintf(line, sizeof(line), "TEMP ALTA: no riega");
   } else if (blockReason == 2) {
     snprintf(line, sizeof(line), "EC ALTA: no riega");
@@ -1132,7 +1207,9 @@ void printBrief() {
   Serial.print(lastEC, 0);
   Serial.print(F(" | bomba "));
   Serial.print(pumpRunning ? F("ON") : F("OFF"));
-  if (blockReason == 1) {
+  if (draining) {
+    Serial.print(F(" | VACIANDO a 42cm"));
+  } else if (blockReason == 1) {
     Serial.print(F(" | BLOQUEO temp alta"));
   } else if (blockReason == 2) {
     Serial.print(F(" | BLOQUEO EC alta"));

@@ -118,7 +118,8 @@ const unsigned long EC_WARMUP_MS           = 1000;
 // ============================================================
 const float SENSOR_HEIGHT_CM    = 50.0;  // cara del sensor al fondo
 const float LEVEL_LOW_CM        = 40.0;  // menor a 40: bomba OFF
-const float LEVEL_HIGH_CM       = 50.0;  // mayor a 40 y menor a 50: bomba ON (en ciclos)
+const float LEVEL_HIGH_CM       = 45.0;  // maximo: al llegar a 45 se vacia hasta 42
+const float LEVEL_DRAIN_TO_CM   = 42.0;  // objetivo del vaciado automatico
 const float LEVEL_HYST_CM       = 0.0;   // sin histeresis: umbral exacto pedido
 const float LEVEL_MIN_VALID_CM  = 2.0;
 const float LEVEL_MAX_VALID_CM  = 200.0;
@@ -136,4 +137,4 @@ const float EC_MAX_PLAUSIBLE    = 5000.0;
 //  EEPROM
 // ============================================================
 #define EEPROM_MAGIC    0x48594452UL
-#define EEPROM_VERSION  3  // v3: umbrales por nivel (OFF<40, ON entre 40 y 50)
+#define EEPROM_VERSION  4  // v4: nivel alto 45 cm y vaciado automatico hasta 42 cm
