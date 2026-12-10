@@ -381,6 +381,21 @@ void setup() {
   loadCalibration();
   wdt_reset();
 
+  // Lectura inicial de nivel: permite que el ciclo de riego arranque de
+  // inmediato (bomba ON durante IRRIGATION_ON_MS) sin esperar los 2 s del
+  // primer muestreo del loop.
+  {
+    float lvl0 = readLevelCm();
+    levelReady = true;
+    if (lvl0 >= 0.0) {
+      lastLevelCm = lvl0;
+      levelValid = true;
+    } else {
+      levelValid = false;
+    }
+  }
+  wdt_reset();
+
   pumpOff();
   pumpStop = millis() - PUMP_MIN_OFF_MS;
   bootTime = millis();
@@ -963,11 +978,9 @@ void updateControl() {
     return;
   }
 
-  if (!firstCycleDone && (millis() - bootTime < STARTUP_GRACE_MS)) {
-    pumpOff();
-    state = ST_IDLE;
-    return;
-  }
+  // Sin ventana de espera al arrancar: si el nivel esta en rango, el ciclo
+  // empieza de inmediato con la bomba ON durante IRRIGATION_ON_MS, segun
+  // los tiempos de config.h.
 
   if (pumpRunning) {
     // Lleva 30 s regando: parar para revisar nivel en la próxima lectura.
@@ -1162,7 +1175,7 @@ void updateLCD() {
     return;
   }
   if (draining) {
-    lcdLine(0, "VACIANDO a 42cm");
+    lcdLine(0, "VACIANDO a 43cm");
     if (levelValid) {
       long l10 = (long)(lastLevelCm * 10.0 + 0.5);
       snprintf(line, sizeof(line), "Niv %ld.%ldcm", l10 / 10, l10 % 10);
