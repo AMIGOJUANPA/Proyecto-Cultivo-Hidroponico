@@ -239,7 +239,20 @@ bool lcdInitAt(uint8_t addr) {
   lcd->backlight();
   lcd->display();
   lcd->clear();
+
+  // Autoprueba del backpack: si el I2C realmente llega al PCF8574, el
+  // backlight parpadea 2 veces. Asi se distingue "el backpack no recibe
+  // datos" (no parpadea) de "recibe pero no se ve el texto" (contraste).
+  lcd->noBacklight();
+  delay(180);
+  lcd->backlight();
+  delay(180);
+  lcd->noBacklight();
+  delay(180);
+  lcd->backlight();
+  lcd->clear();
   wdt_reset();
+  Serial.println(F("LCD: autoprueba de backlight (2 parpadeos)"));
 
   if (!lcdPing(addr)) {
     // No bloquear el dibujado por un ACK dudoso: se intenta igual.
@@ -1088,20 +1101,23 @@ void lcdLine(uint8_t row, const char* text) {
   lcd->print(buf);
 }
 
-// Reinicializa el HD44780 con la secuencia 4-bit estandar, pero sin el
-// delay(1000) de encendido de la libreria. Se llama antes de cada dibujo
-// para que la pantalla no quede en blanco si pierde sincronismo.
+// Reafirma la configuracion del HD44780 SIN cambiar de modo. Se llama antes
+// de cada dibujo (pedido: reinicializar antes de mostrar el log).
+//
+// IMPORTANTE: aqui NO se deben usar command(0x33)/command(0x32). Esos bytes
+// son la secuencia de arranque en 8 bits. command() parte cada byte en dos
+// nibbles, asi que el controlador (ya en 4 bits) interpreta 0x33 como
+// "Function Set con DL=1" y se pasa a 8 bits. Como el backpack PCF8574 solo
+// tiene D4-D7 conectados, el resto se lee como 0, la sincronizacion se
+// rompe y la pantalla queda en blanco. En 4 bits solo se reenvian comandos
+// validos en 4 bits.
 void lcdHardInitFast() {
   if (!lcdReady || lcd == nullptr) return;
 
-  lcd->backlight();          // mantener backlight encendido
-  lcd->command(0x33);        // 0x3, 0x3
-  delayMicroseconds(4500);
-  lcd->command(0x32);        // 0x3, 0x2 -> queda en modo 4 bits
-  delayMicroseconds(150);
-  lcd->command(0x28);        // 4 bits, 2 lineas, fuente 5x8
-  lcd->command(0x0C);        // display ON, sin cursor ni parpadeo
-  lcd->command(0x06);        // entrada a la izquierda, sin desplazamiento
+  lcd->backlight();       // expander con backlight ON
+  lcd->display();         // display ON, cursor y parpadeo OFF (0x0C)
+  lcd->command(0x28);     // 4 bits, 2 lineas, fuente 5x8
+  lcd->command(0x06);     // entrada a la izquierda, sin desplazamiento
 }
 
 void updateLCD() {
