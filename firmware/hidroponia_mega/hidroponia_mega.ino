@@ -91,7 +91,7 @@ bool safetyActive = false;
 bool safetyReleasePending = false;
 
 float lastLevelCm = 0.0;
-float lastLevelBeforePause = 0.0;  // guardado antes de cada pausa de 15 min
+float lastLevelBeforePause = 0.0;  // guardado antes de cada pausa de 10 min
 float lastTempC = 25.0;
 float lastEC = 0.0;
 float lastTDS = 0.0;
@@ -773,7 +773,7 @@ void updateControl() {
 
   // Control por nivel ultrasónico (revisado cada LEVEL_INTERVAL_MS):
   // - nivel < umbral bajo (40 cm por defecto) -> bomba OFF
-  // - nivel > umbral bajo y < umbral alto     -> riega 18 s y espera 15 min
+  // - nivel > umbral bajo y < umbral alto     -> riega 60 s y espera 10 min
   // - nivel >= umbral alto (50 cm)            -> bomba OFF
   const float minLevel = calib.levelLowCm;   // 40 cm por defecto
   const float maxLevel = calib.levelHighCm;  // 50 cm por defecto
@@ -792,19 +792,19 @@ void updateControl() {
   }
 
   if (pumpRunning) {
-    // Lleva 18 s regando: parar para revisar nivel en la próxima lectura.
+    // Lleva 60 s regando: parar para revisar nivel en la próxima lectura.
     if (millis() - pumpStart >= IRRIGATION_ON_MS) {
       pumpOff();
-      // Guardar nivel antes de la pausa de 15 min, para comparar después.
+      // Guardar nivel antes de la pausa de 10 min, para comparar después.
       lastLevelBeforePause = lastLevelCm;
       state = ST_IDLE;
       return;
     }
   } else {
-    // Pausa de 15 min entre riegos. Al terminar la pausa,
+    // Pausa de 10 min entre riegos. Al terminar la pausa,
     // comparar el nivel actual con el guardado antes de la pausa.
     // Si bajo al menos 2 cm, se considera que niveló y se reanuda normal.
-    // Si no bajo 2 cm, hacer otro pulso de 18 s y repetir la pausa de 15 min.
+    // Si no bajo 2 cm, hacer otro pulso de 60 s y repetir la pausa de 10 min.
     if (firstCycleDone && (millis() - pumpStop < IRRIGATION_OFF_MS)) {
       state = ST_IDLE;
       return;
@@ -814,7 +814,7 @@ void updateControl() {
       return;
     }
 
-    // Evaluar si el nivel bajo lo suficiente tras la pausa de 15 min
+    // Evaluar si el nivel bajo lo suficiente tras la pausa de 10 min
     if (levelValid && lastLevelBeforePause > 0.0) {
       float diff = lastLevelBeforePause - lastLevelCm; // positivo si bajo
       if (diff >= 2.0) {
@@ -822,8 +822,8 @@ void updateControl() {
         pumpOn();
         firstCycleDone = true;
       } else {
-        // No bajo 2 cm: otro pulso de 18 s. Al parar la bomba se
-        // actualiza pumpStop y empieza de nuevo la pausa de 15 min.
+        // No bajo 2 cm: otro pulso de 60 s. Al parar la bomba se
+        // actualiza pumpStop y empieza de nuevo la pausa de 10 min.
         pumpOn();
         firstCycleDone = true;
       }
