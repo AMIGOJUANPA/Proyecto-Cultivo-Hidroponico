@@ -34,7 +34,7 @@
 // ============================================================
 //  OBJETOS
 // ============================================================
-LiquidCrystal_I2C lcd(LCD_ADDR, LCD_COLS, LCD_ROWS);
+LiquidCrystal_I2C* lcd = nullptr;
 bool lcdReady = false;
 uint8_t lcdAddr = 0;
 unsigned long lastLcdInitTry = 0;
@@ -222,14 +222,27 @@ bool lcdPing(uint8_t addr) {
 
 bool lcdInitAt(uint8_t addr) {
   wdt_reset();
-  lcd = LiquidCrystal_I2C(addr, LCD_COLS, LCD_ROWS);
-  lcd.init();        // incluye la secuencia de arranque del HD44780 (~1 s)
+  if (lcd != nullptr) {
+    delete lcd;
+    lcd = nullptr;
+  }
+  // Igual que la prueba 01 que funciona: objeto en heap con new,
+  // en lugar de asignar sobre una instancia global.
+  lcd = new LiquidCrystal_I2C(addr, LCD_COLS, LCD_ROWS);
+  if (lcd == nullptr) return false;
+
+  lcd->init();        // incluye la secuencia de arranque del HD44780 (~1 s)
   wdt_reset();
-  lcd.backlight();
-  lcd.display();
-  lcd.clear();
+  lcd->backlight();
+  lcd->display();
+  lcd->clear();
   wdt_reset();
-  return lcdPing(addr);
+
+  if (!lcdPing(addr)) {
+    // No bloquear el dibujado por un ACK dudoso: se intenta igual.
+    Serial.println(F("LCD: init sin ACK, se dibuja igual"));
+  }
+  return true;
 }
 
 void lcdService() {
@@ -289,8 +302,13 @@ void setup() {
   Serial.println(PIN_MAP);
 
   Wire.begin();
+  // Evita que un cuelgue del bus I2C (ruido del relé/bomba) bloquee el
+  // loop y provoque un reset por watchdog.
+  Wire.setWireTimeout(25000, true);
+
   // El backpack necesita tiempo tras el encendido; sin esta espera la
   // deteccion fallaba y la LCD quedaba en blanco.
+  Serial.println(F("Paso LCD: buscando backpack..."));
   delay(500);
   lcdAddr = lcdFindAddress();
   if (lcdAddr == 0) {
@@ -300,19 +318,40 @@ void setup() {
     if (lcdAddr < 16) Serial.print('0');
     Serial.println(lcdAddr, HEX);
     lcdReady = lcdInitAt(lcdAddr);
-    if (!lcdReady) {
+
+    if (lcdReady) {
+      // Pantalla de verificacion, igual que la prueba 01 que funciona.
+      lcd->clear();
+      lcd->setCursor(0, 0);
+      lcd->print(F("LCD OK"));
+      lcd->setCursor(0, 1);
+      lcd->print(F("Addr 0x"));
+      if (lcdAddr < 16) lcd->print('0');
+      lcd->print(lcdAddr, HEX);
+      lcd->print(' ');
+      lcd->print(LCD_COLS);
+      lcd->print('x');
+      lcd->print(LCD_ROWS);
+      lcd->setCursor(0, 2);
+      lcd->print(F("D20=SDA  D21=SCL"));
+      lcd->setCursor(0, 3);
+      lcd->print(F("Hidroponia MEGA"));
+      Serial.println(F("LCD: pantalla de prueba dibujada"));
+      delay(1500);
+      wdt_reset();
+      lcd->clear();
+    } else {
       Serial.println(F("LCD no responde tras init(); se reintenta en el loop"));
     }
   }
 
   initPins();
+  Serial.println(F("Paso pines: OK"));
   safetyActive = safetySwitchEngaged();
   Serial.print(F("Switch seguridad (D"));
   Serial.print(PIN_SAFETY);
   Serial.print(F("): "));
   Serial.println(safetyActive ? F("ACTIVADO (bomba OFF)") : F("libre"));
-  wdt_reset();
-
   wdt_reset();
 
   sensors.begin();
@@ -349,23 +388,23 @@ void setup() {
   }
 
   if (lcdReady) {
-    lcd.clear();
-    lcd.setCursor(0, 0);
-    lcd.print(F("Hidroponia MEGA"));
-    lcd.setCursor(0, 1);
-    lcd.print(F("Iniciando..."));
+    lcd->clear();
+    lcd->setCursor(0, 0);
+    lcd->print(F("Hidroponia MEGA"));
+    lcd->setCursor(0, 1);
+    lcd->print(F("Iniciando..."));
 
 #if LCD_ROWS >= 4
-    lcd.setCursor(0, 2);
-    lcd.print(F("Mapa pines "));
-    lcd.print((int)PIN_MAP);
-    lcd.setCursor(0, 3);
-    lcd.print(USE_FLOATS ? F("Flotadores OK") : F("SIN FLOTADORES"));
+    lcd->setCursor(0, 2);
+    lcd->print(F("Mapa pines "));
+    lcd->print((int)PIN_MAP);
+    lcd->setCursor(0, 3);
+    lcd->print(USE_FLOATS ? F("Flotadores OK") : F("SIN FLOTADORES"));
 #endif
 
     delay(1500);
     wdt_reset();
-    lcd.clear();
+    lcd->clear();
 
     // Dibujar la pantalla principal de inmediato, sin esperar los 500 ms
     // del loop ni la primera lectura del HC-SR04.
@@ -972,15 +1011,15 @@ bool nextIrrigationSeconds(unsigned long* secs) {
 }
 
 void lcdLine(uint8_t row, const char* text) {
-  if (!lcdReady) return;
+  if (!lcdReady || lcd == nullptr) return;
   char buf[LCD_COLS + 1];
   snprintf(buf, sizeof(buf), "%-*s", LCD_COLS, text);
-  lcd.setCursor(0, row);
-  lcd.print(buf);
+  lcd->setCursor(0, row);
+  lcd->print(buf);
 }
 
 void updateLCD() {
-  if (!lcdReady) return;
+  if (!lcdReady || lcd == nullptr) return;
 
   char line[LCD_COLS + 1];
   char levelStr[8], tempStr[10], ecStr[8], tdsStr[8];
