@@ -27,6 +27,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+
+// Mensajes para condiciones especiales
+#define L_MSG_TEMP_ALTA   "Temp alta"
+#define L_MSG_EC_ALTA     "EC alta"
 #include <math.h>
 
 #include "config.h"
@@ -106,6 +110,7 @@ unsigned long safetyReleaseSince = 0;
 unsigned long lowLevelSince = 0;
 
 bool lowLevelCandidate = false;
+uint8_t lcdMessage = 0;  // 0 = ninguno, 1 = temp alta, 2 = EC alta
 
 // ============================================================
 //  ENTRADAS CON DEBOUNCE
@@ -717,6 +722,26 @@ void updateControl() {
     return;
   }
 
+  // Nuevo: Verificar temperatura muy alta (> 28°C)
+  if (lastTempC > 28.0) {
+    pumpOff();
+    // Mostrar mensaje en LCD y serial
+    lcdMessage = L_MSG_TEMP_ALTA;
+    state = ST_IDLE;
+    return;
+  }
+
+  // Nuevo: Verificar EC muy alta (agua alta en nutrientes)
+  // EC en µS/cm; threshold 800 µS/cm = 0.8 mS/cm
+  // El usuario quiere que no se bombee si el EC supera este valor
+  if (lastEC > 800.0) {
+    pumpOff();
+    // Mostrar mensaje en LCD y serial
+    lcdMessage = L_MSG_EC_ALTA;
+    state = ST_IDLE;
+    return;
+  }
+
   if (USE_FLOATS) {
     if (lowLevelActive) {
       latchFault(FAULT_LOW_LEVEL);
@@ -902,15 +927,24 @@ void updateLCD() {
   snprintf(line, sizeof(line), "T %sC  EC %s", tempStr, ecStr);
   lcdLine(2, line);
 
-#if LCD_ROWS >= 4
-  // Fila 3: descripcion de la falla o, si todo esta normal, bomba y TDS.
-  if (faultFlags) {
+  // Fila 3: mensaje especial si aplica (temp alta o EC alta)
+  if (lcdMessage == 1) {
+    snprintf(line, sizeof(line), "%s", L_MSG_TEMP_ALTA);
+    lcdMessage = 0; // Se muestra una vez y se borra
+  } else if (lcdMessage == 2) {
+    snprintf(line, sizeof(line), "%s", L_MSG_EC_ALTA);
+    lcdMessage = 0; // Se muestra una vez y se borra
+  } else if (faultFlags) {
     snprintf(line, sizeof(line), "FALLA: %s", faultText());
   } else {
     snprintf(line, sizeof(line), "Bomba %s TDS %s",
              pumpRunning ? "ON" : "OFF", tdsStr);
   }
+#if LCD_ROWS >= 4
   lcdLine(3, line);
+#else
+  // Si solo son 2 filas, mostramos el mensaje en la fila 3 si aplica
+  // (o lo omitimos si el hardware tiene 2 filas)
 #endif
 
   // Latido visible: confirma que el loop sigue refrescando el LCD aunque
