@@ -887,15 +887,16 @@ void updateControl() {
   // Control por nivel ultrasonico (revisado cada LEVEL_INTERVAL_MS):
   // - nivel < 40 cm                    -> bomba OFF
   // - nivel entre 40 y 45 cm           -> riego por ciclos
-  // - nivel >= 45 cm                   -> vaciado continuo hasta 42 cm
+  // - nivel >= 45 cm (emergencia)      -> vaciado continuo hasta 42 cm
   const float minLevel = calib.levelLowCm;   // 40 cm por defecto
   const float maxLevel = calib.levelHighCm;  // 45 cm por defecto
   const float drainTo = LEVEL_DRAIN_TO_CM;   // 42 cm
 
-  // Modo vaciado: se activa al llegar/superar el maximo y se mantiene
-  // hasta bajar al objetivo. Tiene prioridad sobre la pausa, la
-  // temperatura y el EC: es una accion de proteccion por exceso de agua.
-  if (lastLevelCm >= maxLevel && !draining) {
+  // Modo vaciado: se activa al llegar/superar el umbral de emergencia
+  // (45 cm o mas) y se mantiene hasta bajar al objetivo. Tiene prioridad
+  // sobre la pausa, la temperatura y el EC: es una accion de proteccion
+  // por exceso de agua.
+  if (lastLevelCm >= LEVEL_EMERGENCY_CM && !draining) {
     draining = true;
     Serial.println(F("NIVEL ALTO: vaciando hasta 42 cm"));
   }
@@ -1349,8 +1350,9 @@ void updateSerial() {
     case 'B': {
       float v = strtod(p, &end);
       if (end == p || !isfinite(v) || v < 0.0 || v > 200.0 ||
-          v <= calib.levelLowCm + LEVEL_HYST_CM) {
-        Serial.println(F("Uso: b <nivel_alto_cm>, mayor que bajo + histeresis"));
+          v <= calib.levelLowCm + LEVEL_HYST_CM ||
+          v > LEVEL_EMERGENCY_CM) {
+        Serial.println(F("Uso: b <nivel_alto_cm>, mayor que bajo y <= 45"));
       } else {
         calib.levelHighCm = v;
         saveCalibration();
