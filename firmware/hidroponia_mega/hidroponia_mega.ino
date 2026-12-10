@@ -804,7 +804,7 @@ void updateSafetySwitch() {
       safetyActive = true;
       pumpOff();
       state = ST_SAFETY;
-      Serial.println(F("SEGURIDAD ACTIVADA: bomba OFF, riego bloqueado"));
+      Serial.println(F("SEGURIDAD ACTIVADA: riego bloqueado (el vaciado de emergencia sigue activo)"));
     }
     return;
   }
@@ -832,16 +832,56 @@ void updateSafetySwitch() {
 void updateControl() {
   blockReason = 0;
 
-  // Prioridad maxima: switch de seguridad. Todo apagado.
-  if (safetyActive) {
-    pumpOff();
-    state = ST_SAFETY;
-    return;
-  }
-
+  // Fallas primero: ante cualquier falla, todo apagado (tambien el vaciado).
   if (faultFlags) {
     failSafe();
     state = ST_FAULT;
+    return;
+  }
+
+  // Emergencia por nivel alto: se vacia hasta 42 cm INCLUSO si el switch
+  // de seguridad esta activo. Es una proteccion por exceso de agua, asi
+  // que tiene prioridad sobre el switch de seguridad.
+  if (levelReady && levelValid) {
+    if (lastLevelCm >= LEVEL_EMERGENCY_CM && !draining) {
+      draining = true;
+      Serial.println(F("NIVEL ALTO: vaciando hasta 42 cm"));
+    }
+
+    if (draining) {
+      if (lastLevelCm <= LEVEL_DRAIN_TO_CM) {
+        draining = false;
+        pumpOff();
+        pumpStop = millis();
+        lastLevelBeforePause = lastLevelCm;
+        firstCycleDone = true;   // la pausa de 10 min empieza ahora
+        state = ST_IDLE;
+        Serial.println(F("Vaciado completo: nivel en 42 cm"));
+        return;
+      }
+
+      if (!pumpRunning) pumpOn();
+      if (pumpRunning) {
+        // Proteccion: si el nivel no baja, no dejar la bomba encendida
+        // indefinidamente.
+        if (millis() - pumpStart >= PUMP_MAX_ON_MS) {
+          latchFault(FAULT_MAX_RUN);
+          return;
+        }
+        state = ST_IRRIGATING;
+        return;
+      }
+
+      state = ST_IDLE;
+      return;
+    }
+  }
+
+  // Prioridad: switch de seguridad. Todo apagado (la emergencia de nivel
+  // alto ya se atendio arriba).
+  if (safetyActive) {
+    pumpOff();
+    state = ST_SAFETY;
     return;
   }
 
@@ -879,46 +919,9 @@ void updateControl() {
   // - nivel < 40 cm                    -> bomba OFF
   // - nivel entre 40 y 45 cm           -> riego por ciclos
   // - nivel >= 45 cm (emergencia)      -> vaciado continuo hasta 42 cm
+  //   (se atiende arriba, incluso con el switch de seguridad activo)
   const float minLevel = calib.levelLowCm;   // 40 cm por defecto
   const float maxLevel = calib.levelHighCm;  // 45 cm por defecto
-  const float drainTo = LEVEL_DRAIN_TO_CM;   // 42 cm
-
-  // Modo vaciado: se activa al llegar/superar el umbral de emergencia
-  // (45 cm o mas) y se mantiene hasta bajar al objetivo. Tiene prioridad
-  // sobre la pausa, la temperatura y el EC: es una accion de proteccion
-  // por exceso de agua.
-  if (lastLevelCm >= LEVEL_EMERGENCY_CM && !draining) {
-    draining = true;
-    Serial.println(F("NIVEL ALTO: vaciando hasta 42 cm"));
-  }
-
-  if (draining) {
-    if (lastLevelCm <= drainTo) {
-      draining = false;
-      pumpOff();
-      pumpStop = millis();
-      lastLevelBeforePause = lastLevelCm;
-      firstCycleDone = true;   // la pausa de 10 min empieza ahora
-      state = ST_IDLE;
-      Serial.println(F("Vaciado completo: nivel en 42 cm"));
-      return;
-    }
-
-    if (!pumpRunning) pumpOn();
-    if (pumpRunning) {
-      // Proteccion: si el nivel no baja, no dejar la bomba encendida
-      // indefinidamente.
-      if (millis() - pumpStart >= PUMP_MAX_ON_MS) {
-        latchFault(FAULT_MAX_RUN);
-        return;
-      }
-      state = ST_IRRIGATING;
-      return;
-    }
-
-    state = ST_IDLE;
-    return;
-  }
 
   // Temperatura muy alta (> 28 C): no bombear.
   if (lastTempC > 28.0) {
@@ -1031,8 +1034,11 @@ const char* faultText() {
 }
 
 const char* stateText() {
-  if (safetyActive) return "SEGURIDAD";
   if (faultFlags) return "FALLA";
+  // El vaciado de emergencia puede correr con el switch de seguridad
+  // activo, por eso se informa antes que SEGURIDAD.
+  if (draining) return "VACIANDO";
+  if (safetyActive) return "SEGURIDAD";
   if (pumpRunning) return "RIEGO";
   return "IDLE";
 }
@@ -1098,17 +1104,18 @@ void updateLCD() {
   }
 
   // Fila 0: [prox HH:MM] ESTADO  (mismo formato que el log serial).
-  if (safetyActive) {
-    snprintf(line, sizeof(line), "SEGURIDAD");
-  } else if (faultFlags) {
+  if (faultFlags) {
     snprintf(line, sizeof(line), "FALLA %s", faultText());
     if (strlen(line) > (size_t)LCD_COLS) {
       snprintf(line, sizeof(line), "FALLA");
     }
+  } else if (draining) {
+    // Puede estar activo con el switch de seguridad encendido.
+    snprintf(line, sizeof(line), "VACIANDO a 42cm");
+  } else if (safetyActive) {
+    snprintf(line, sizeof(line), "SEGURIDAD");
   } else if (!levelReady || !levelValid) {
     snprintf(line, sizeof(line), "SIN NIVEL");
-  } else if (draining) {
-    snprintf(line, sizeof(line), "VACIANDO a 42cm");
   } else if (lastLevelCm <= calib.levelLowCm || lastLevelCm >= calib.levelHighCm) {
     snprintf(line, sizeof(line), "ESPERA NIVEL");
   } else if (!haveNext) {
@@ -1233,12 +1240,14 @@ void printBrief() {
   Serial.print(lastEC, 0);
   Serial.print(F(" | bomba "));
   Serial.print(pumpRunning ? F("ON") : F("OFF"));
-  if (draining) {
-    Serial.print(F(" | VACIANDO a 42cm"));
-  } else if (blockReason == 1) {
-    Serial.print(F(" | BLOQUEO temp alta"));
-  } else if (blockReason == 2) {
-    Serial.print(F(" | BLOQUEO EC alta"));
+  // El estado ya dice VACIANDO cuando corresponde; solo se agrega el
+  // motivo de bloqueo cuando aplica.
+  if (!draining) {
+    if (blockReason == 1) {
+      Serial.print(F(" | BLOQUEO temp alta"));
+    } else if (blockReason == 2) {
+      Serial.print(F(" | BLOQUEO EC alta"));
+    }
   }
   if (faultFlags) {
     Serial.print(F(" | FALLA "));
