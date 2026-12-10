@@ -107,7 +107,7 @@ const unsigned long SAFETY_RELEASE_MS      = 500;   // debe estar liberado este 
 const unsigned long PUMP_MIN_OFF_MS        = 1000;  // pausa minima anti-ciclo corto
 const unsigned long PUMP_MAX_ON_MS         = 30UL * 60UL * 1000UL;
 const unsigned long IRRIGATION_ON_MS       = 18000;              // bombeo maximo 18 s por ciclo
-const unsigned long IRRIGATION_OFF_MS      = 15000;              // pausa 15 s entre ciclos (18+15 = 33 s por ciclo)
+const unsigned long IRRIGATION_OFF_MS      = 15UL * 60UL * 1000UL; // pausa 15 min entre riegos
 const unsigned long STARTUP_GRACE_MS       = 3000;
 const unsigned long LOW_LEVEL_CONFIRM_MS   = 2000;
 const unsigned long FLOW_GRACE_MS          = 10000;

@@ -795,16 +795,16 @@ void updateControl() {
     // Lleva 5 s regando: parar para revisar nivel en la próxima lectura.
     if (millis() - pumpStart >= IRRIGATION_ON_MS) {
       pumpOff();
-      // Guardar nivel antes de la pausa de 15 s, para comparar despu�s.
+      // Guardar nivel antes de la pausa de 15 min, para comparar despu�s.
       lastLevelBeforePause = lastLevelCm;
       state = ST_IDLE;
       return;
     }
   } else {
-    // Pausa de 15 s entre ciclos. Al terminar la pausa,
+    // Pausa de 15 min entre riegos. Al terminar la pausa,
     // comparar el nivel actual con el guardado antes de la pausa.
     // Si bajo al menos 2 cm, se considera que niveló y se reanuda normal.
-    // Si no bajo 2 cm, hacer otro pulso de 5 s y repetir la pausa de 15 s.
+    // Si no bajo 2 cm, hacer otro pulso de 5 s y repetir la pausa de 15 min.
     if (firstCycleDone && (millis() - pumpStop < IRRIGATION_OFF_MS)) {
       state = ST_IDLE;
       return;
@@ -814,7 +814,7 @@ void updateControl() {
       return;
     }
 
-    // Evaluar si el nivel bajo lo suficiente tras la pausa de 15 s
+    // Evaluar si el nivel bajo lo suficiente tras la pausa de 15 min
     if (levelValid && lastLevelBeforePause > 0.0) {
       float diff = lastLevelBeforePause - lastLevelCm; // positivo si bajo
       if (diff >= 2.0) {
@@ -822,7 +822,7 @@ void updateControl() {
         pumpOn();
         firstCycleDone = true;
       } else {
-  // No bajo 2 cm: otro pulso de 5 s y reiniciar la pausa de 15 s
+  // No bajo 2 cm: otro pulso de 5 s y reiniciar la pausa de 15 min
         pumpOn();
         firstCycleDone = true;
         pumpStop = millis(); // la pausa de 15 min empieza ahora
