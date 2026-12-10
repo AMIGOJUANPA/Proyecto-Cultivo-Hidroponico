@@ -773,7 +773,7 @@ void updateControl() {
 
   // Control por nivel ultrasónico (revisado cada LEVEL_INTERVAL_MS):
   // - nivel < umbral bajo (40 cm por defecto) -> bomba OFF
-  // - nivel > umbral bajo y < umbral alto     -> riega 18 s y espera 15 s
+  // - nivel > umbral bajo y < umbral alto     -> riega 18 s y espera 15 min
   // - nivel >= umbral alto (50 cm)            -> bomba OFF
   const float minLevel = calib.levelLowCm;   // 40 cm por defecto
   const float maxLevel = calib.levelHighCm;  // 50 cm por defecto
@@ -792,10 +792,10 @@ void updateControl() {
   }
 
   if (pumpRunning) {
-    // Lleva 5 s regando: parar para revisar nivel en la próxima lectura.
+    // Lleva 18 s regando: parar para revisar nivel en la próxima lectura.
     if (millis() - pumpStart >= IRRIGATION_ON_MS) {
       pumpOff();
-      // Guardar nivel antes de la pausa de 15 min, para comparar despu�s.
+      // Guardar nivel antes de la pausa de 15 min, para comparar después.
       lastLevelBeforePause = lastLevelCm;
       state = ST_IDLE;
       return;
@@ -804,7 +804,7 @@ void updateControl() {
     // Pausa de 15 min entre riegos. Al terminar la pausa,
     // comparar el nivel actual con el guardado antes de la pausa.
     // Si bajo al menos 2 cm, se considera que niveló y se reanuda normal.
-    // Si no bajo 2 cm, hacer otro pulso de 5 s y repetir la pausa de 15 min.
+    // Si no bajo 2 cm, hacer otro pulso de 18 s y repetir la pausa de 15 min.
     if (firstCycleDone && (millis() - pumpStop < IRRIGATION_OFF_MS)) {
       state = ST_IDLE;
       return;
@@ -822,10 +822,10 @@ void updateControl() {
         pumpOn();
         firstCycleDone = true;
       } else {
-  // No bajo 2 cm: otro pulso de 5 s y reiniciar la pausa de 15 min
+        // No bajo 2 cm: otro pulso de 18 s. Al parar la bomba se
+        // actualiza pumpStop y empieza de nuevo la pausa de 15 min.
         pumpOn();
         firstCycleDone = true;
-        pumpStop = millis(); // la pausa de 15 min empieza ahora
       }
     } else {
       // Sin datos previos: reanudar normal
