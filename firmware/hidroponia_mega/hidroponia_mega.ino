@@ -186,6 +186,7 @@ uint8_t lcdFindAddress();
 bool lcdPing(uint8_t addr);
 bool lcdInitAt(uint8_t addr);
 void lcdService();
+void lcdHardInitFast();
 const char* faultText();
 const char* faultTextFor(uint16_t flags);
 const char* stateText();
@@ -1087,8 +1088,27 @@ void lcdLine(uint8_t row, const char* text) {
   lcd->print(buf);
 }
 
+// Reinicializa el HD44780 con la secuencia 4-bit estandar, pero sin el
+// delay(1000) de encendido de la libreria. Se llama antes de cada dibujo
+// para que la pantalla no quede en blanco si pierde sincronismo.
+void lcdHardInitFast() {
+  if (!lcdReady || lcd == nullptr) return;
+
+  lcd->backlight();          // mantener backlight encendido
+  lcd->command(0x33);        // 0x3, 0x3
+  delayMicroseconds(4500);
+  lcd->command(0x32);        // 0x3, 0x2 -> queda en modo 4 bits
+  delayMicroseconds(150);
+  lcd->command(0x28);        // 4 bits, 2 lineas, fuente 5x8
+  lcd->command(0x0C);        // display ON, sin cursor ni parpadeo
+  lcd->command(0x06);        // entrada a la izquierda, sin desplazamiento
+}
+
 void updateLCD() {
   if (!lcdReady || lcd == nullptr) return;
+
+  // Reinicializar ANTES de dibujar (pedido: reinit antes de mostrar el log).
+  lcdHardInitFast();
 
   char line[LCD_COLS + 1];
   char rows[4][LCD_COLS + 1];
