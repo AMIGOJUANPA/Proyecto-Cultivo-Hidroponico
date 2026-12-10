@@ -25,12 +25,11 @@ Resultado: **compila sin errores**. El sketch no emite advertencias con `--warni
 
 | Variante de `config.h` | Flash | RAM global |
 |-----------------------|------:|-----------:|
-| Por defecto (sin flotadores, EC 2,56 V, LCD 20x4) | 21 242 B (8 %) | 788 B (9 %) |
+| Por defecto (sin flotadores, EC 2,56 V, LCD 16x2) | 24 362 B (9 %) | 835 B (10 %) |
 | `USE_FLOATS 1` + `USE_FLOW_SWITCH 1` | 21 200 B (8 %) | 790 B (9 %) |
 | `BUZZER_ACTIVE 0` (buzzer pasivo) | 21 242 B (8 %) | 788 B (9 %) |
 | `EC_USE_2V56 0` + `EC_MODULE_COMPENSATED 1` + `USE_EC_POWER 0` | 20 968 B (8 %) | 788 B (9 %) |
 | `RELAY_ACTIVE_LOW 0` + `FLOAT_FAULT_ACTIVE_HIGH 1` | 21 242 B (8 %) | 788 B (9 %) |
-| LCD 16x2 (`LCD_COLS 16`, `LCD_ROWS 2`) | 20 848 B (8 %) | 736 B (8 %) |
 
 Todas las variantes se compilaron con `exit=0`. El margen de RAM es amplio; el límite real no es la memoria, sino la seguridad del hardware.
 

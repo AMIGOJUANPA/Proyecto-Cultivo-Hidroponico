@@ -47,7 +47,7 @@ Si tu cableado físico usa otro mapa, cambia las constantes al inicio de cada sk
 | 06 | `06_buzzer_led` | D7, D8 | Buzzer y LED de alarma. |
 | 07 | `07_flotadores_flow` | D9, D10, D23 | Entradas digitales de nivel y caudal. |
 | 08 | `08_boton_reset` | D14 | Pulsador, debounce y umbral de 2 s. |
-| 10 | `10_lcd_layout` | D20, D21 | El formato de 4 filas del firmware (`[prox] IDLE`, `niv`, `T | EC`, `bomba`). |
+| 10 | `10_lcd_layout` | D20, D21 | El formato 16x2 del firmware (`[mm:ss] Niv` / `EC | T`). |
 
 ## Prueba 05: relé
 

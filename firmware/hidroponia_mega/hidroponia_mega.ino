@@ -3,7 +3,7 @@
  * ---------------------------------------------------------
  * Bomba 12 V DC con módulo de relé JQC-3FF-S-Z.
  * HC-SR04 para nivel, DS18B20 para temperatura, TDS Meter V1.0 para EC.
- * LCD I2C 20x4 (configurable a 16x2).
+ * LCD I2C 16x2.
  *
  * SEGURIDAD:
  * - Sin flotadores independientes, este firmware es un prototipo.
@@ -337,10 +337,12 @@ void setup() {
       lcd->print(LCD_COLS);
       lcd->print('x');
       lcd->print(LCD_ROWS);
+#if LCD_ROWS >= 4
       lcd->setCursor(0, 2);
       lcd->print(F("D20=SDA  D21=SCL"));
       lcd->setCursor(0, 3);
       lcd->print(F("Hidroponia MEGA"));
+#endif
       Serial.println(F("LCD: pantalla de prueba dibujada"));
       delay(1500);
       wdt_reset();
@@ -1139,10 +1141,10 @@ void updateLCD() {
   // Reinicializar ANTES de dibujar (pedido: reinit antes de mostrar el log).
   lcdHardInitFast();
 
-  char line[LCD_COLS + 1];
-  char rows[4][LCD_COLS + 1];
+  char line[LCD_COLS + 1];   // 16 columnas + NUL
 
-  // Cuenta regresiva al proximo riego, igual que el log serial.
+  // Temporizador: cuenta regresiva al proximo riego (mm:ss), igual que el
+  // log serial.
   unsigned long nextSec = 0;
   bool haveNext = nextIrrigationSeconds(&nextSec);
   char proxBuf[10];
@@ -1152,77 +1154,48 @@ void updateLCD() {
     snprintf(proxBuf, sizeof(proxBuf), "--:--");
   }
 
-  // Fila 0: [prox HH:MM] ESTADO  (mismo formato que el log serial).
+  // Los estados criticos tienen prioridad sobre el formato normal.
   if (faultFlags) {
-    snprintf(line, sizeof(line), "FALLA %s", faultText());
-    if (strlen(line) > (size_t)LCD_COLS) {
-      snprintf(line, sizeof(line), "FALLA");
-    }
-  } else if (draining) {
-    // Puede estar activo con el switch de seguridad encendido.
-    snprintf(line, sizeof(line), "VACIANDO a 42cm");
-  } else if (safetyActive) {
-    snprintf(line, sizeof(line), "SEGURIDAD");
-  } else if (!levelReady || !levelValid) {
-    snprintf(line, sizeof(line), "SIN NIVEL");
-  } else if (lastLevelCm <= calib.levelLowCm || lastLevelCm >= calib.levelHighCm) {
-    snprintf(line, sizeof(line), "ESPERA NIVEL");
-  } else if (!haveNext) {
-    snprintf(line, sizeof(line), "INICIANDO...");
-  } else {
-    snprintf(line, sizeof(line), "[prox %s] %s", proxBuf, stateText());
-    if (strlen(line) > (size_t)LCD_COLS) {
-      snprintf(line, sizeof(line), "%s", stateText());
-    }
+    lcdLine(0, "FALLA");
+    snprintf(line, sizeof(line), "%s", faultText());
+    lcdLine(1, line);
+    return;
   }
-  strncpy(rows[0], line, LCD_COLS);
-  rows[0][LCD_COLS] = '\0';
+  if (draining) {
+    lcdLine(0, "VACIANDO a 42cm");
+    if (levelValid) {
+      long l10 = (long)(lastLevelCm * 10.0 + 0.5);
+      snprintf(line, sizeof(line), "Niv %ld.%ldcm", l10 / 10, l10 % 10);
+    } else {
+      snprintf(line, sizeof(line), "Niv ---");
+    }
+    lcdLine(1, line);
+    return;
+  }
 
-  // Fila 1: nivel. Se formatea con enteros: en AVR snprintf("%f") no
-  // imprime floats (sale "?"), asi que se evita por completo.
-  if (levelValid) {
+  // ARRIBA: [temporizador] + nivel.
+  if (safetyActive) {
+    snprintf(line, sizeof(line), "[%s] SEG", proxBuf);
+  } else if (levelValid) {
     long l10 = (long)(lastLevelCm * 10.0 + 0.5);
-    snprintf(line, sizeof(line), "niv %ld.%ldcm", l10 / 10, l10 % 10);
+    snprintf(line, sizeof(line), "[%s] Niv %ld.%ld", proxBuf, l10 / 10, l10 % 10);
   } else {
-    snprintf(line, sizeof(line), "niv ---");
+    snprintf(line, sizeof(line), "[%s] Niv ---", proxBuf);
   }
-  strncpy(rows[1], line, LCD_COLS);
-  rows[1][LCD_COLS] = '\0';
+  lcdLine(0, line);
 
-  // Fila 2: temperatura (2 decimales) y EC, tambien con enteros.
+  // ABAJO: EC + temperatura con 2 decimales (enteros: en AVR "%f" falla).
   if (warnTemp) {
-    snprintf(line, sizeof(line), "T --.--C | EC %ld", (long)(lastEC + 0.5));
+    snprintf(line, sizeof(line), "EC %ld T--.--C", (long)(lastEC + 0.5));
   } else {
     long t100 = (long)(lastTempC * 100.0 + (lastTempC >= 0.0 ? 0.5 : -0.5));
     long whole = t100 / 100;
     long frac = t100 % 100;
     if (frac < 0) frac = -frac;
-    snprintf(line, sizeof(line), "T %ld.%02ldC | EC %ld",
-             whole, frac, (long)(lastEC + 0.5));
+    snprintf(line, sizeof(line), "EC %ld T%ld.%02ldC",
+             (long)(lastEC + 0.5), whole, frac);
   }
-  strncpy(rows[2], line, LCD_COLS);
-  rows[2][LCD_COLS] = '\0';
-
-  // Fila 3: estado de la bomba o motivo del bloqueo.
-  if (draining) {
-    snprintf(line, sizeof(line), "bomba %s VACIANDO",
-             pumpRunning ? "ON" : "OFF");
-  } else if (blockReason == 1) {
-    snprintf(line, sizeof(line), "TEMP ALTA: no riega");
-  } else if (blockReason == 2) {
-    snprintf(line, sizeof(line), "EC ALTA: no riega");
-  } else {
-    snprintf(line, sizeof(line), "bomba %s", pumpRunning ? "ON" : "OFF");
-  }
-  strncpy(rows[3], line, LCD_COLS);
-  rows[3][LCD_COLS] = '\0';
-
-  // Volcar las filas a la LCD. Sin eco por serial: el log ya lo imprime
-  // printBrief() cada 2 s.
-  uint8_t nRows = (LCD_ROWS < 4) ? LCD_ROWS : 4;
-  for (uint8_t r = 0; r < nRows; r++) {
-    lcdLine(r, rows[r]);
-  }
+  lcdLine(1, line);
 }
 
 void updateAlarm() {

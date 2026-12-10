@@ -83,9 +83,10 @@
 // ============================================================
 // LCD I2C por el bus por hardware del Mega: SDA = D20, SCL = D21.
 // LiquidCrystal_I2C usa Wire.begin(); en el Mega eso ya es D20/D21.
+// La pantalla fisica es 16x2.
 #define LCD_ADDR   0x27
-#define LCD_COLS   20
-#define LCD_ROWS   4
+#define LCD_COLS   16
+#define LCD_ROWS   2
 
 // ============================================================
 //  SERIAL
@@ -119,8 +120,8 @@ const unsigned long EC_WARMUP_MS           = 1000;
 const float SENSOR_HEIGHT_CM    = 50.0;  // cara del sensor al fondo
 const float LEVEL_LOW_CM        = 40.0;  // menor a 40: bomba OFF
 const float LEVEL_HIGH_CM       = 45.0;  // maximo normal del reservorio
-const float LEVEL_EMERGENCY_CM  = 45.0;  // vaciado de emergencia: 45 cm o mas
-const float LEVEL_DRAIN_TO_CM   = 42.0;  // objetivo del vaciado automatico (45 -> 42)
+const float LEVEL_EMERGENCY_CM  = 47.0;  // vaciado de emergencia: 45 cm o mas
+const float LEVEL_DRAIN_TO_CM   = 43.0;  // objetivo del vaciado automatico (45 -> 42)
 const float LEVEL_HYST_CM       = 0.0;   // sin histeresis: umbral exacto pedido
 const float LEVEL_MIN_VALID_CM  = 2.0;
 const float LEVEL_MAX_VALID_CM  = 200.0;

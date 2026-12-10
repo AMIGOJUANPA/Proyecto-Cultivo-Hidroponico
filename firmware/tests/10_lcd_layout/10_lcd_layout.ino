@@ -1,5 +1,5 @@
 /*
- * Prueba 10 — LCD I2C con el formato del firmware
+ * Prueba 10 — LCD I2C 16x2 con el formato del firmware
  * Placa: Arduino MEGA 2560
  *
  * Cableado:
@@ -10,12 +10,10 @@
  *
  * Qué hace:
  *   Inicializa la LCD igual que la prueba 01 (que funciona) y muestra el
- *   mismo formato de 4 filas que usa hidroponia_mega:
+ *   mismo formato de 2 filas que usa hidroponia_mega (LCD 16x2):
  *
- *     [prox 08:31] IDLE
- *     niv 44.6cm
- *     T 24.75C | EC 394
- *     bomba OFF
+ *     [10:16] Niv 44.6
+ *     EC 394 T24.75C
  *
  *   Si esto se ve bien pero el firmware principal no, el problema está en
  *   el resto del firmware, no en la LCD ni en el formato.
@@ -27,8 +25,8 @@
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 
-#define LCD_COLS 20
-#define LCD_ROWS 4
+#define LCD_COLS 16
+#define LCD_ROWS 2
 
 LiquidCrystal_I2C* lcd = NULL;
 uint8_t lcdAddr = 0;
@@ -64,7 +62,7 @@ void setup() {
   delay(500);
 
   Serial.println();
-  Serial.println(F("=== PRUEBA 10: LCD FORMATO FIRMWARE ==="));
+  Serial.println(F("=== PRUEBA 10: LCD 16x2 FORMATO FIRMWARE ==="));
 
   Wire.begin();
   lcdAddr = buscarLcd();
@@ -83,7 +81,7 @@ void setup() {
   lcd->backlight();
   lcd->clear();
 
-  Serial.println(F("LCD inicializada. Mostrando formato de 4 filas..."));
+  Serial.println(F("LCD inicializada. Mostrando formato de 2 filas..."));
 }
 
 void loop() {
@@ -93,37 +91,27 @@ void loop() {
   }
 
   static unsigned long ultima = 0;
-  static unsigned long segundos = 0;
+  static unsigned long segundos = 616;  // arranca en 10:16
   if (millis() - ultima < 1000) return;
   ultima = millis();
-  segundos++;
+  if (segundos > 0) segundos--;
 
-  // Valores de ejemplo, iguales a los del log.
   char fila0[LCD_COLS + 1];
   char fila1[LCD_COLS + 1];
-  char fila2[LCD_COLS + 1];
-  char fila3[LCD_COLS + 1];
 
-  snprintf(fila0, sizeof(fila0), "[prox %02lu:%02lu] IDLE",
-           (segundos / 60) % 100, segundos % 60);
-
+  // ARRIBA: [temporizador] + nivel.
   long l10 = 446;  // 44.6 cm
-  snprintf(fila1, sizeof(fila1), "niv %ld.%ldcm", l10 / 10, l10 % 10);
+  snprintf(fila0, sizeof(fila0), "[%02lu:%02lu] Niv %ld.%ld",
+           segundos / 60, segundos % 60, l10 / 10, l10 % 10);
 
+  // ABAJO: EC + temperatura (2 decimales).
   long t100 = 2475;  // 24.75 C
-  snprintf(fila2, sizeof(fila2), "T %ld.%02ldC | EC 394",
-           t100 / 100, t100 % 100);
-
-  snprintf(fila3, sizeof(fila3), "bomba OFF");
+  snprintf(fila1, sizeof(fila1), "EC 394 T%ld.%02ldC", t100 / 100, t100 % 100);
 
   escribirFila(0, fila0);
   escribirFila(1, fila1);
-  escribirFila(2, fila2);
-  escribirFila(3, fila3);
 
   // Eco por serial para confirmar que el sketch corre.
-  Serial.print(F("LCD0: ")); Serial.println(fila0);
-  Serial.print(F("LCD1: ")); Serial.println(fila1);
-  Serial.print(F("LCD2: ")); Serial.println(fila2);
-  Serial.print(F("LCD3: ")); Serial.println(fila3);
+  Serial.print(F("Fila0: ")); Serial.println(fila0);
+  Serial.print(F("Fila1: ")); Serial.println(fila1);
 }
