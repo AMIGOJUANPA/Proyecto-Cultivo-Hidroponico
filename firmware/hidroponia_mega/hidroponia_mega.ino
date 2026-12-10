@@ -1094,58 +1094,68 @@ void updateLCD() {
   if (!lcdReady || lcd == nullptr) return;
 
   char line[LCD_COLS + 1];
-  char levelStr[8], tempStr[10], ecStr[8], tdsStr[8];
 
-  dtostrf(lastLevelCm, 5, 1, levelStr);
-  dtostrf(lastTempC, 6, 2, tempStr);
-  dtostrf(lastEC, 5, 0, ecStr);
-  dtostrf(lastTDS, 5, 0, tdsStr);
-
-  // Cuenta regresiva al proximo riego.
+  // Cuenta regresiva al proximo riego, igual que el log serial.
   unsigned long nextSec = 0;
   bool haveNext = nextIrrigationSeconds(&nextSec);
+  char proxBuf[10];
+  if (haveNext) {
+    snprintf(proxBuf, sizeof(proxBuf), "%02lu:%02lu", nextSec / 60UL, nextSec % 60UL);
+  } else {
+    snprintf(proxBuf, sizeof(proxBuf), "--:--");
+  }
 
-  // Fila 0: estado y cuenta regresiva (reemplaza el contador de uptime).
+  // Fila 0: [prox HH:MM] ESTADO  (mismo formato que el log serial).
   if (safetyActive) {
     snprintf(line, sizeof(line), "SEGURIDAD");
   } else if (faultFlags) {
-    snprintf(line, sizeof(line), "FALLA");
+    snprintf(line, sizeof(line), "FALLA %s", faultText());
+    if (strlen(line) > (size_t)LCD_COLS) {
+      snprintf(line, sizeof(line), "FALLA");
+    }
   } else if (!levelReady || !levelValid) {
     snprintf(line, sizeof(line), "SIN NIVEL");
   } else if (draining) {
-    snprintf(line, sizeof(line), "VACIANDO 42cm");
+    snprintf(line, sizeof(line), "VACIANDO a 42cm");
   } else if (lastLevelCm <= calib.levelLowCm || lastLevelCm >= calib.levelHighCm) {
     snprintf(line, sizeof(line), "ESPERA NIVEL");
   } else if (!haveNext) {
     snprintf(line, sizeof(line), "INICIANDO...");
   } else {
-    snprintf(line, sizeof(line), "%s %02lu:%02lu",
-             stateText(), nextSec / 60UL, nextSec % 60UL);
+    snprintf(line, sizeof(line), "[prox %s] %s", proxBuf, stateText());
+    if (strlen(line) > (size_t)LCD_COLS) {
+      snprintf(line, sizeof(line), "%s", stateText());
+    }
   }
   lcdLine(0, line);
 
   // Fila 1: nivel.
-  snprintf(line, sizeof(line), "Niv %scm%s",
-           levelValid ? levelStr : "---", levelValid ? "" : " ?");
+  if (levelValid) {
+    snprintf(line, sizeof(line), "niv %.1fcm", lastLevelCm);
+  } else {
+    snprintf(line, sizeof(line), "niv ---");
+  }
   lcdLine(1, line);
 
   // Fila 2: temperatura y EC.
-  snprintf(line, sizeof(line), "T %sC  EC %s", tempStr, ecStr);
+  if (warnTemp) {
+    snprintf(line, sizeof(line), "T --.--C | EC %.0f", lastEC);
+  } else {
+    snprintf(line, sizeof(line), "T %.2fC | EC %.0f", lastTempC, lastEC);
+  }
   lcdLine(2, line);
 
 #if LCD_ROWS >= 4
-  // Fila 3: motivo del bloqueo o estado de la bomba.
+  // Fila 3: estado de la bomba o motivo del bloqueo.
   if (draining) {
-    snprintf(line, sizeof(line), "Vaciando a 42cm");
+    snprintf(line, sizeof(line), "bomba %s VACIANDO",
+             pumpRunning ? "ON" : "OFF");
   } else if (blockReason == 1) {
     snprintf(line, sizeof(line), "TEMP ALTA: no riega");
   } else if (blockReason == 2) {
     snprintf(line, sizeof(line), "EC ALTA: no riega");
-  } else if (faultFlags) {
-    snprintf(line, sizeof(line), "FALLA: %s", faultText());
   } else {
-    snprintf(line, sizeof(line), "Bomba %s TDS %s",
-             pumpRunning ? "ON" : "OFF", tdsStr);
+    snprintf(line, sizeof(line), "bomba %s", pumpRunning ? "ON" : "OFF");
   }
   lcdLine(3, line);
 #endif
