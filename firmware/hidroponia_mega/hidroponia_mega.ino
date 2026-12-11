@@ -869,13 +869,13 @@ void updateControl() {
     return;
   }
 
-  // Emergencia por nivel alto: se vacia hasta 42 cm INCLUSO si el switch
+  // Emergencia por nivel alto: se vacia hasta 44 cm INCLUSO si el switch
   // de seguridad esta activo. Es una proteccion por exceso de agua, asi
   // que tiene prioridad sobre el switch de seguridad.
   if (levelReady && levelValid) {
     if (lastLevelCm >= LEVEL_EMERGENCY_CM && !draining) {
       draining = true;
-      Serial.println(F("NIVEL ALTO: vaciando hasta 42 cm"));
+      Serial.println(F("NIVEL ALTO: vaciando hasta 44 cm"));
     }
 
     if (draining) {
@@ -1153,6 +1153,19 @@ void updateLCD() {
 
   // Reinicializar ANTES de dibujar (pedido: reinit antes de mostrar el log).
   lcdHardInitFast();
+
+  // Alarmas: EC o Temperatura alta toman prioridad absoluta sobre el formato.
+  // Cuando activan, limpian la LCD y muestran el mensaje más abajo "Revisar tanque".
+  if (warnEC) {
+    lcdLine(0, "Demasiada Conductividad en el agua");
+    lcdLine(1, "Revisar tanque");
+    return;
+  }
+  if (warnTemp) {
+    lcdLine(0, "Temperatura muy alta");
+    lcdLine(1, "Revisar tanque");
+    return;
+  }
 
   char line[LCD_COLS + 1];   // 16 columnas + NUL
 
