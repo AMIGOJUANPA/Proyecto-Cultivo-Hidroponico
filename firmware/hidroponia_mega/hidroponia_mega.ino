@@ -962,8 +962,9 @@ void updateControl() {
   }
 
   // EC muy alta (agua con exceso de nutrientes): no bombear.
-  // EC en uS/cm; 800 uS/cm = 0,8 mS/cm.
-  if (lastEC > 800.0) {
+  // EC en uS/cm; 2500 uS/cm = 2,5 mS/cm, dentro del rango ideal 0,25-3,0 mS/cm.
+  // Se eleva el umbral para evitar apagones de bomba por lecturas puntuales.
+  if (lastEC > 2500.0) {
     pumpOff();
     blockReason = 2;
     state = ST_IDLE;
