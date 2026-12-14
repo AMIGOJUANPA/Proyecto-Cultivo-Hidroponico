@@ -650,6 +650,19 @@ void loadCalibration() {
     }
   }
 
+  // Si ya es v4 pero el maximo quedaron por debajo del nuevo l�mite, actualizarlo.
+  // Esto sucede cuando se baja el umbral en config.h y la EEPROM todav�a tiene el valor viejo.
+  if (crcValid && calib.version == EEPROM_VERSION && calib.levelHighCm < LEVEL_HIGH_CM) {
+    calib.levelHighCm = LEVEL_HIGH_CM;
+    if (calib.levelLowCm >= calib.levelHighCm) {
+      calib.levelLowCm = LEVEL_LOW_CM;
+    }
+    if (calibrationPlausible()) {
+      saveCalibration();
+      Serial.println(F("Calibracion: nivel alto actualizado a nuevo l�mite"));
+    }
+  }
+
   bool invalid = !crcValid ||
                  (calib.version != EEPROM_VERSION) ||
                  !calibrationPlausible();
