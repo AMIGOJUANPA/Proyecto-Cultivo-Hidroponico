@@ -61,8 +61,6 @@ const char* WIFI_PASS = "TU_CONTRASEÑA_AQUÍ";
 const char* BOT_TOKEN = "TU_TOKEN_BOT_AQUÍ";
 const long  CHAT_ID   = 0;  // Reemplazar por tu ID numérico real (ej. 1234567890)
 
-const unsigned long WIFI_CONNECT_TIMEOUT_MS = 60000UL;
-
 // ============================================================
 //  OBJETOS
 // ============================================================
@@ -77,25 +75,13 @@ String rxLine = "";
 // ============================================================
 bool enviarTelegram(const String& texto) {
   if (CHAT_ID == 0) {
-    Serial.println(F("[ESP32] CHAT_ID sin configurar; no se envia."));
+    Serial.println("[ESP32] CHAT_ID sin configurar; no se envia.");
     return false;
   }
-  bool ok = bot.sendMessage(CHAT_ID, texto, "");
-  Serial.print(F("[ESP32] Telegram "));
-  Serial.println(ok ? F("ENVIADO OK") : F("ERROR"));
+  bool ok = bot.sendMessage(String(CHAT_ID), texto, "");
+  Serial.print("[ESP32] Telegram ");
+  Serial.println(ok ? "ENVIADO OK" : "ERROR");
   return ok;
-}
-
-// Extrae el valor de un campo "|CLAVE=valor" de la linea recibida del Mega.
-String campoUART(const String& linea, const String& clave) {
-  String patron = "|";
-  patron += clave;
-  patron += "=";
-  int ini = linea.indexOf(patron);
-  if (ini < 0) return "";
-  ini += patron.length();
-  int fin = linea.indexOf('|', ini);
-  return (fin < 0) ? linea.substring(ini) : linea.substring(ini, fin);
 }
 
 // ============================================================
@@ -105,18 +91,18 @@ void procesarLineaMega(String linea) {
   linea.trim();
   if (linea.length() == 0) return;
 
-  Serial.print(F("[ESP32] Recibido: "));
+  Serial.print("[ESP32] Recibido: ");
   Serial.println(linea);
 
-  if (linea == F("MEGA:INICIADO")) {
-    enviarTelegram(F("✅ Hidroponia MEGA iniciado."));
+  if (linea == "MEGA:INICIADO") {
+    enviarTelegram(" Hidroponia MEGA iniciado.");
     return;
   }
 
-  if (linea.startsWith(F("BOMBA:"))) {
+  if (linea.startsWith("BOMBA:")) {
     // Formato nuevo: BOMBA:1|N=45.2|T=24.5|EC=1250|M=motivo
     // Formato anterior: BOMBA:1|motivo
-    bool encendida = linea.startsWith(F("BOMBA:1"));
+    bool encendida = linea.startsWith("BOMBA:1");
     String nivel  = campoUART(linea, "N");
     String temp   = campoUART(linea, "T");
     String ec     = campoUART(linea, "EC");
@@ -135,21 +121,33 @@ void procesarLineaMega(String linea) {
     if (motivo.length() == 0) motivo = "sin dato";
 
     String msg;
-    msg = F("🧪 HIDROPONIA - Estado de bomba\n");
-    msg += F("• Nivel actual: ") + nivel + F(" cm\n");
-    msg += F("• BOMBA: ") + (encendida ? F("ENCENDIDA") : F("APAGADA")) + F("\n");
-    msg += F("• Razón: ") + motivo + F("\n");
+    msg = "HIDROPONIA - Estado de bomba\n";
+    msg += "Nivel actual: " + nivel + " cm\n";
+    msg += String("BOMBA: ") + (encendida ? "ENCENDIDA" : "APAGADA") + "\n";
+    msg += "Razon: " + motivo + "\n";
     if (temp.length() > 0 || ec.length() > 0) {
-      msg += F("• Temp: ") + (temp.length() > 0 ? temp : String("--")) + F(" C");
-      msg += F(" | EC: ") + (ec.length() > 0 ? ec : String("--")) + F(" uS/cm\n");
+      msg += "Temp: " + (temp.length() > 0 ? temp : "--") + " C";
+      msg += " | EC: " + (ec.length() > 0 ? ec : "--") + " uS/cm\n";
     }
-    msg += F("• Config: 50s ON / 5min OFF (config.h)");
+    msg += "Config: 50s ON / 5min OFF (config.h)";
     enviarTelegram(msg);
     return;
   }
 
   // Cualquier otro mensaje (para depurar)
-  enviarTelegram(F("ℹ️ MEGA: ") + linea);
+  enviarTelegram("[ESP32] MEGA: " + linea);
+}
+
+// Helper: extrae un campo "|CLAVE=valor" de una línea UART.
+String campoUART(const String& linea, const String& clave) {
+  String patron = "|";
+  patron += clave;
+  patron += "=";
+  int ini = linea.indexOf(patron);
+  if (ini < 0) return "";
+  ini += patron.length();
+  int fin = linea.indexOf('|', ini);
+  return (fin < 0) ? linea.substring(ini) : linea.substring(ini, fin);
 }
 
 // ============================================================
@@ -172,10 +170,10 @@ const char* wifiStatusName(wl_status_t s) {
 // si la red del usuario no aparece aqui, es de 5 GHz, esta oculta o el
 // nombre no coincide exactamente.
 void escanearRedes() {
-  Serial.println(F("[WiFi] Escaneando redes 2.4 GHz..."));
+  Serial.println("[WiFi] Escaneando redes 2.4 GHz...");
   int n = WiFi.scanNetworks(false, true);  // incluir ocultas
   if (n <= 0) {
-    Serial.println(F("[WiFi] No se encontro ninguna red. Revisar antena/router."));
+    Serial.println("[WiFi] No se encontro ninguna red. Revisar antena/router.");
     return;
   }
 
@@ -185,22 +183,22 @@ void escanearRedes() {
     if (ssid.length() == 0) ssid = "(oculta)";
     if (WiFi.SSID(i) == WIFI_SSID) encontrada = true;
 
-    Serial.print(F("  "));
+    Serial.print("  ");
     Serial.print(i + 1);
-    Serial.print(F(") "));
+    Serial.print(") ");
     Serial.print(ssid);
-    Serial.print(F("  RSSI "));
+    Serial.print("  RSSI ");
     Serial.print(WiFi.RSSI(i));
-    Serial.print(F(" dBm  canal "));
+    Serial.print(" dBm  canal ");
     Serial.print(WiFi.channel(i));
-    Serial.print(F("  "));
-    Serial.println(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? F("abierta") : F("con clave"));
+    Serial.print("  ");
+    Serial.println(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "abierta" : "con clave");
   }
 
-  Serial.print(F("[WiFi] Red configurada \""));
+  Serial.print("[WiFi] Red configurada \"");
   Serial.print(WIFI_SSID);
-  Serial.print(F("\": "));
-  Serial.println(encontrada ? F("VISIBLE en 2.4 GHz") : F("NO aparece (revisar banda/nombre)"));
+  Serial.print("\": ");
+  Serial.println(encontrada ? "VISIBLE en 2.4 GHz" : "NO aparece (revisar banda/nombre)");
 }
 
 void conectarWiFi() {
@@ -209,30 +207,30 @@ void conectarWiFi() {
   WiFi.disconnect(false);
   delay(200);
 
-  Serial.print(F("[WiFi] SSID: \""));
+  Serial.print("[WiFi] SSID: \"");
   Serial.print(WIFI_SSID);
-  Serial.print(F("\" ("));
+  Serial.print("\" (");
   Serial.print(strlen(WIFI_SSID));
-  Serial.println(F(" caracteres)"));
-  Serial.print(F("[WiFi] Clave: "));
+  Serial.println(" caracteres)");
+  Serial.print("[WiFi] Clave: ");
   Serial.print(strlen(WIFI_PASS));
-  Serial.println(F(" caracteres (no se muestra)"));
+  Serial.println(" caracteres (no se muestra)");
 
   escanearRedes();
 
-  Serial.print(F("[WiFi] Conectando a \""));
+  Serial.print("[WiFi] Conectando a \"");
   Serial.print(WIFI_SSID);
-  Serial.println(F("\"..."));
+  Serial.println("\"...");
   WiFi.begin(WIFI_SSID, WIFI_PASS);
 
   unsigned long inicio = millis();
   wl_status_t ultimo = WL_IDLE_STATUS;
   while (WiFi.status() != WL_CONNECTED &&
-         millis() - inicio < WIFI_CONNECT_TIMEOUT_MS) {
+         millis() - inicio < 60000UL) {
     wl_status_t st = WiFi.status();
     if (st != ultimo) {
       Serial.println();
-      Serial.print(F("[WiFi] Estado: "));
+      Serial.print("[WiFi] Estado: ");
       Serial.println(wifiStatusName(st));
       ultimo = st;
     }
@@ -242,34 +240,34 @@ void conectarWiFi() {
   Serial.println();
 
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.println(F("[WiFi] CONECTADO"));
-    Serial.print(F("  IP: "));
+    Serial.println("[WiFi] CONECTADO");
+    Serial.print("  IP: ");
     Serial.println(WiFi.localIP());
-    Serial.print(F("  Gateway: "));
+    Serial.print("  Gateway: ");
     Serial.println(WiFi.gatewayIP());
-    Serial.print(F("  Mascara: "));
+    Serial.print("  Mascara: ");
     Serial.println(WiFi.subnetMask());
-    Serial.print(F("  DNS: "));
+    Serial.print("  DNS: ");
     Serial.println(WiFi.dnsIP());
-    Serial.print(F("  Canal: "));
+    Serial.print("  Canal: ");
     Serial.print(WiFi.channel());
-    Serial.print(F("  RSSI: "));
+    Serial.print("  RSSI: ");
     Serial.print(WiFi.RSSI());
-    Serial.println(F(" dBm"));
-    Serial.print(F("  MAC STA: "));
+    Serial.println(" dBm");
+    Serial.print("  MAC STA: ");
     Serial.println(WiFi.macAddress());
 
-    client.setInsecure();  // Prueba rápida; para producción usar certificado raíz
-    enviarTelegram(F("🔌 ESP32 conectado. Escuchando al MEGA por UART2 (GPIO16/GPIO17)."));
+    client.setInsecure();
+    enviarTelegram(" ESP32 conectado. Escuchando al MEGA por UART2 (GPIO16/GPIO17).");
   } else {
-    Serial.print(F("[WiFi] FALLO. Estado final: "));
+    Serial.print("[WiFi] FALLO. Estado final: ");
     Serial.println(wifiStatusName(WiFi.status()));
-    Serial.println(F("[WiFi] Revisar:"));
-    Serial.println(F("  1) Red de 2.4 GHz (el ESP32 no usa 5 GHz)."));
-    Serial.println(F("  2) Seguridad WPA2-PSK (WPA3-only puede fallar)."));
-    Serial.println(F("  3) SSID y clave exactos, sin espacios extra."));
-    Serial.println(F("  4) DHCP activo y sin filtrado MAC en el router."));
-    Serial.println(F("  5) Si el escaneo no mostro tu red, es de 5 GHz u oculta."));
+    Serial.println("[WiFi] Revisar:");
+    Serial.println("  1) Red de 2.4 GHz (el ESP32 no usa 5 GHz).");
+    Serial.println("  2) Seguridad WPA2-PSK (WPA3-only puede fallar).");
+    Serial.println("  3) SSID y clave exactos, sin espacios extra.");
+    Serial.println("  4) DHCP activo y sin filtrado MAC en el router.");
+    Serial.println("  5) Si el escaneo no mostro tu red, es de 5 GHz u oculta.");
   }
 }
 
@@ -282,11 +280,11 @@ void setup() {
   delay(500);
 
   Serial.println();
-  Serial.println(F("=== ESP32: Puente MEGA <-> Telegram ==="));
+  Serial.println("=== ESP32: Puente MEGA <-> Telegram ===");
 
   // UART2: GPIO16 = RX (recibe del Mega), GPIO17 = TX
   Serial2.begin(115200, SERIAL_8N1, 16, 17);
-  Serial.println(F("UART2 iniciado: RX=GPIO16, TX=GPIO17 @ 115200"));
+  Serial.println("UART2 iniciado: RX=GPIO16, TX=GPIO17 @ 115200");
 
   conectarWiFi();
 }
@@ -302,12 +300,12 @@ void loop() {
     wl_status_t st = WiFi.status();
     if (st != lastStatus) {
       lastStatus = st;
-      Serial.print(F("[WiFi] Estado: "));
+      Serial.print("[WiFi] Estado: ");
       Serial.println(wifiStatusName(st));
     }
     if (millis() - lastWifiTry > 15000UL) {
       lastWifiTry = millis();
-      Serial.println(F("[WiFi] Reintentando conexion..."));
+      Serial.println("[WiFi] Reintentando conexion...");
       WiFi.disconnect();
       WiFi.begin(WIFI_SSID, WIFI_PASS);
     }
