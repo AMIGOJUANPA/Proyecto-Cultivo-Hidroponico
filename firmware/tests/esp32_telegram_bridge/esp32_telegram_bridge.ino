@@ -36,6 +36,16 @@
  *   1. WIFI_SSID / WIFI_PASS
  *   2. BOT_TOKEN (de @BotFather)
  *   3. CHAT_ID (tu ID numérico; usar @userinfobot en Telegram)
+ *
+ * SI NO CONECTA AL WiFi, revisar en este orden:
+ *   - El ESP32 SOLO usa WiFi de 2.4 GHz. Si la red es de 5 GHz (o el router
+ *     usa el mismo nombre para 2.4 y 5 GHz con "band steering"), no conecta.
+ *     Crear/activar una red 2.4 GHz separada y usar ese nombre.
+ *   - Usar seguridad WPA2-PSK. Algunos routers en "WPA3 only" no conectan.
+ *   - SSID y clave exactos (sin espacios al final, respetar mayúsculas).
+ *   - Router con DHCP activo y sin filtrado MAC.
+ *   - Al encender, este sketch imprime un ESCANEO de redes 2.4 GHz.
+ *     Si tu red no aparece ahí, el problema es la banda/nombre, no la clave.
  */
 
 #include <WiFi.h>
@@ -50,6 +60,8 @@ const char* WIFI_PASS = "TU_CONTRASEÑA_AQUÍ";
 
 const char* BOT_TOKEN = "TU_TOKEN_BOT_AQUÍ";
 const long  CHAT_ID   = 0;  // Reemplazar por tu ID numérico real (ej. 1234567890)
+
+const unsigned long WIFI_CONNECT_TIMEOUT_MS = 60000UL;
 
 // ============================================================
 //  OBJETOS
@@ -141,6 +153,127 @@ void procesarLineaMega(String linea) {
 }
 
 // ============================================================
+//  WiFi: diagnóstico y conexión
+// ============================================================
+const char* wifiStatusName(wl_status_t s) {
+  switch (s) {
+    case WL_IDLE_STATUS:     return "IDLE (iniciando)";
+    case WL_NO_SSID_AVAIL:   return "NO_SSID_AVAIL (red no encontrada)";
+    case WL_SCAN_COMPLETED:  return "SCAN_COMPLETED";
+    case WL_CONNECTED:       return "CONNECTED";
+    case WL_CONNECT_FAILED:  return "CONNECT_FAILED (clave/seguridad)";
+    case WL_CONNECTION_LOST: return "CONNECTION_LOST";
+    case WL_DISCONNECTED:    return "DISCONNECTED (reintentando)";
+    default:                 return "DESCONOCIDO";
+  }
+}
+
+// Escanea y muestra las redes visibles. El ESP32 solo ve redes de 2.4 GHz:
+// si la red del usuario no aparece aqui, es de 5 GHz, esta oculta o el
+// nombre no coincide exactamente.
+void escanearRedes() {
+  Serial.println(F("[WiFi] Escaneando redes 2.4 GHz..."));
+  int n = WiFi.scanNetworks(false, true);  // incluir ocultas
+  if (n <= 0) {
+    Serial.println(F("[WiFi] No se encontro ninguna red. Revisar antena/router."));
+    return;
+  }
+
+  bool encontrada = false;
+  for (int i = 0; i < n; i++) {
+    String ssid = WiFi.SSID(i);
+    if (ssid.length() == 0) ssid = "(oculta)";
+    if (WiFi.SSID(i) == WIFI_SSID) encontrada = true;
+
+    Serial.print(F("  "));
+    Serial.print(i + 1);
+    Serial.print(F(") "));
+    Serial.print(ssid);
+    Serial.print(F("  RSSI "));
+    Serial.print(WiFi.RSSI(i));
+    Serial.print(F(" dBm  canal "));
+    Serial.print(WiFi.channel(i));
+    Serial.print(F("  "));
+    Serial.println(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? F("abierta") : F("con clave"));
+  }
+
+  Serial.print(F("[WiFi] Red configurada \""));
+  Serial.print(WIFI_SSID);
+  Serial.print(F("\": "));
+  Serial.println(encontrada ? F("VISIBLE en 2.4 GHz") : F("NO aparece (revisar banda/nombre)"));
+}
+
+void conectarWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.disconnect(false);
+  delay(200);
+
+  Serial.print(F("[WiFi] SSID: \""));
+  Serial.print(WIFI_SSID);
+  Serial.print(F("\" ("));
+  Serial.print(strlen(WIFI_SSID));
+  Serial.println(F(" caracteres)"));
+  Serial.print(F("[WiFi] Clave: "));
+  Serial.print(strlen(WIFI_PASS));
+  Serial.println(F(" caracteres (no se muestra)"));
+
+  escanearRedes();
+
+  Serial.print(F("[WiFi] Conectando a \""));
+  Serial.print(WIFI_SSID);
+  Serial.println(F("\"..."));
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+
+  unsigned long inicio = millis();
+  wl_status_t ultimo = WL_IDLE_STATUS;
+  while (WiFi.status() != WL_CONNECTED &&
+         millis() - inicio < WIFI_CONNECT_TIMEOUT_MS) {
+    wl_status_t st = WiFi.status();
+    if (st != ultimo) {
+      Serial.println();
+      Serial.print(F("[WiFi] Estado: "));
+      Serial.println(wifiStatusName(st));
+      ultimo = st;
+    }
+    Serial.print('.');
+    delay(500);
+  }
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println(F("[WiFi] CONECTADO"));
+    Serial.print(F("  IP: "));
+    Serial.println(WiFi.localIP());
+    Serial.print(F("  Gateway: "));
+    Serial.println(WiFi.gatewayIP());
+    Serial.print(F("  Mascara: "));
+    Serial.println(WiFi.subnetMask());
+    Serial.print(F("  DNS: "));
+    Serial.println(WiFi.dnsIP());
+    Serial.print(F("  Canal: "));
+    Serial.print(WiFi.channel());
+    Serial.print(F("  RSSI: "));
+    Serial.print(WiFi.RSSI());
+    Serial.println(F(" dBm"));
+    Serial.print(F("  MAC STA: "));
+    Serial.println(WiFi.macAddress());
+
+    client.setInsecure();  // Prueba rápida; para producción usar certificado raíz
+    enviarTelegram(F("🔌 ESP32 conectado. Escuchando al MEGA por UART2 (GPIO16/GPIO17)."));
+  } else {
+    Serial.print(F("[WiFi] FALLO. Estado final: "));
+    Serial.println(wifiStatusName(WiFi.status()));
+    Serial.println(F("[WiFi] Revisar:"));
+    Serial.println(F("  1) Red de 2.4 GHz (el ESP32 no usa 5 GHz)."));
+    Serial.println(F("  2) Seguridad WPA2-PSK (WPA3-only puede fallar)."));
+    Serial.println(F("  3) SSID y clave exactos, sin espacios extra."));
+    Serial.println(F("  4) DHCP activo y sin filtrado MAC en el router."));
+    Serial.println(F("  5) Si el escaneo no mostro tu red, es de 5 GHz u oculta."));
+  }
+}
+
+// ============================================================
 //  SETUP
 // ============================================================
 void setup() {
@@ -155,28 +288,7 @@ void setup() {
   Serial2.begin(115200, SERIAL_8N1, 16, 17);
   Serial.println(F("UART2 iniciado: RX=GPIO16, TX=GPIO17 @ 115200"));
 
-  // WiFi
-  Serial.print(F("Conectando a WiFi: "));
-  Serial.println(WIFI_SSID);
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-
-  int intentos = 0;
-  while (WiFi.status() != WL_CONNECTED && intentos < 40) {
-    delay(500);
-    Serial.print(F("."));
-    intentos++;
-  }
-  Serial.println();
-
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.print(F("WiFi OK. IP: "));
-    Serial.println(WiFi.localIP());
-    client.setInsecure();  // Prueba rápida; para producción usar certificado raíz
-    enviarTelegram(F("🔌 ESP32 conectado. Escuchando al MEGA por UART2 (GPIO16/GPIO17)."));
-  } else {
-    Serial.println(F("WiFi FALLIDA. Se reintenta en loop."));
-  }
+  conectarWiFi();
 }
 
 // ============================================================
@@ -186,9 +298,17 @@ void loop() {
   // Reintentar WiFi si se cayó
   if (WiFi.status() != WL_CONNECTED) {
     static unsigned long lastWifiTry = 0;
-    if (millis() - lastWifiTry > 10000UL) {
+    static wl_status_t lastStatus = WL_IDLE_STATUS;
+    wl_status_t st = WiFi.status();
+    if (st != lastStatus) {
+      lastStatus = st;
+      Serial.print(F("[WiFi] Estado: "));
+      Serial.println(wifiStatusName(st));
+    }
+    if (millis() - lastWifiTry > 15000UL) {
       lastWifiTry = millis();
-      Serial.println(F("[ESP32] Reintentando WiFi..."));
+      Serial.println(F("[WiFi] Reintentando conexion..."));
+      WiFi.disconnect();
       WiFi.begin(WIFI_SSID, WIFI_PASS);
     }
   }
