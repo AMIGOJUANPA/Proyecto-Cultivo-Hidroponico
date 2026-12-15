@@ -122,8 +122,12 @@ unsigned long safetyReleaseSince = 0;
 unsigned long lowLevelSince = 0;
 
 bool lowLevelCandidate = false;
-bool draining = false;   // vaciado automatico por nivel alto (45 -> 42 cm)
+bool draining = false;   // vaciado automatico por nivel alto (48 -> 45 cm)
 uint8_t blockReason = 0;  // 0 = ninguno, 1 = temp alta, 2 = EC alta
+
+// Buffer para lineas recibidas del ESP32 (SoftwareSerial D2/D3)
+char rxEsp32Buf[96];
+uint8_t rxEsp32Len = 0;
 
 // ============================================================
 //  ENTRADAS CON DEBOUNCE
@@ -181,8 +185,11 @@ void updateTemperature();
 float readECRawVoltage();
 float convertEC(float voltage, float tempC);
 
-void pumpOn();
-void pumpOff();
+void pumpOn(const char* motivo = nullptr);
+void pumpOff(const char* motivo = nullptr);
+void enviarSenalBombaEsp32(bool encendida, const char* motivo);
+const char* motivoBombaActual(bool encendida);
+void escucharEsp32();
 void failSafe();
 void latchFault(uint16_t code);
 void clearFaults();
@@ -317,6 +324,7 @@ void setup() {
   // Iniciar SoftwareSerial hacia el ESP32 (D2/D3, 115200 baud)
   esp32Serial.begin(115200);
   esp32Serial.println(F("MEGA:INICIADO"));
+  Serial.println(F("ESP32: SoftwareSerial D2(RX)/D3(TX) @ 115200"));
 
   Serial.println();
   Serial.println(F("=== HIDROPONIA MEGA ==="));
@@ -519,6 +527,7 @@ void loop() {
   }
 
   updateSerial();
+  escucharEsp32();
 
   // Resumen automatico: sin esto el monitor queda mudo hasta que se
   // escribe un comando, y parece que el programa se colgo.
@@ -795,16 +804,70 @@ float convertEC(float voltage, float tempC) {
 // ============================================================
 //  CONTROL DE BOMBA
 // ============================================================
-// Envía señal al ESP32 cada vez que cambia el estado de la bomba.
-// Formato: "BOMBA:1|motivo" (encendida) o "BOMBA:0|motivo" (apagada).
-void enviarSenalBombaEsp32(const char* estado, const char* motivo) {
-  esp32Serial.print(F("BOMBA:"));
-  esp32Serial.print(estado);
-  esp32Serial.print(F("|"));
-  esp32Serial.println(motivo);
+// Motivo legible del estado actual de la bomba, para el aviso a Telegram.
+const char* motivoBombaActual(bool encendida) {
+  static char buf[64];
+  if (faultFlags) {
+    snprintf(buf, sizeof(buf), "Falla: %s", faultText());
+    return buf;
+  }
+  if (safetyActive) return "Switch de seguridad activo";
+  if (draining) return encendida ? "Vaciado de emergencia (nivel alto)"
+                                 : "Vaciado completo";
+  if (warnTemp || lastTempC > 28.0) return "Temperatura alta (>28 C)";
+  if (!levelValid) return "Sensor de nivel sin lectura";
+  if (lastLevelCm < calib.levelLowCm) return "Nivel bajo: suficiente agua";
+  if (lastLevelCm >= LEVEL_EMERGENCY_CM) return "Nivel de emergencia";
+  if (lastLevelCm >= calib.levelHighCm) return "Nivel alto";
+  if (encendida) return "Riego por ciclo (50 s ON)";
+  return "Pausa entre riegos (5 min)";
 }
 
-void pumpOn() {
+// Envía al ESP32 el estado de la bomba con las lecturas reales para que el
+// puente de Telegram arme el aviso (mismo esquema que test_telegram_esp32):
+//   BOMBA:1|N=45.2|T=24.5|EC=1250|M=Riego por ciclo (50 s ON)
+// Compatible con el formato anterior "BOMBA:1|motivo" (el ESP32 lo soporta).
+void enviarSenalBombaEsp32(bool encendida, const char* motivo) {
+  String linea = F("BOMBA:");
+  linea += encendida ? F("1") : F("0");
+  linea += F("|N=");
+  if (levelValid) linea += String(lastLevelCm, 1);
+  else linea += F("--");
+  linea += F("|T=");
+  linea += String(lastTempC, 1);
+  linea += F("|EC=");
+  linea += String((long)(lastEC + 0.5));
+  linea += F("|M=");
+  linea += motivo;
+
+  esp32Serial.println(linea);
+
+  Serial.print(F("Senal ESP32: "));
+  Serial.println(linea);
+}
+
+// Lee lo que el ESP32 envíe por SoftwareSerial y lo muestra en el monitor
+// Serie del Mega (diagnostico; no bloquea el control).
+void escucharEsp32() {
+  while (esp32Serial.available() > 0) {
+    char c = (char)esp32Serial.read();
+    if (c == '\n') {
+      while (rxEsp32Len > 0 && rxEsp32Buf[rxEsp32Len - 1] == '\r') rxEsp32Len--;
+      rxEsp32Buf[rxEsp32Len] = '\0';
+      if (rxEsp32Len > 0) {
+        Serial.print(F("[ESP32] "));
+        Serial.println(rxEsp32Buf);
+      }
+      rxEsp32Len = 0;
+    } else if (c != '\r') {
+      if (rxEsp32Len < sizeof(rxEsp32Buf) - 1) {
+        rxEsp32Buf[rxEsp32Len++] = c;
+      }
+    }
+  }
+}
+
+void pumpOn(const char* motivo) {
   if (pumpRunning) return;
   if (faultFlags) return;
   if (millis() - pumpStop < PUMP_MIN_OFF_MS) return;
@@ -812,16 +875,16 @@ void pumpOn() {
   pumpRunning = true;
   pumpStart = millis();
   lowLevelCandidate = false;
-  enviarSenalBombaEsp32("1", "riego");
+  enviarSenalBombaEsp32(true, motivo ? motivo : motivoBombaActual(true));
 }
 
-void pumpOff() {
+void pumpOff(const char* motivo) {
   bool wasRunning = pumpRunning;
   digitalWrite(PIN_RELAY, relayOffLevel());
   pumpRunning = false;
   if (wasRunning) {
     pumpStop = millis();
-    enviarSenalBombaEsp32("0", "apagada");
+    enviarSenalBombaEsp32(false, motivo ? motivo : motivoBombaActual(false));
   }
 }
 
@@ -917,18 +980,18 @@ void updateControl() {
   if (levelReady && levelValid) {
     if (lastLevelCm >= LEVEL_EMERGENCY_CM && !draining) {
       draining = true;
-      Serial.println(F("NIVEL ALTO: vaciando hasta 44 cm"));
+      Serial.println(F("NIVEL ALTO: vaciando hasta 45 cm"));
     }
 
     if (draining) {
       if (lastLevelCm <= LEVEL_DRAIN_TO_CM) {
         draining = false;
-        pumpOff();
+        pumpOff("Vaciado completo (nivel <= 45 cm)");
         pumpStop = millis();
         lastLevelBeforePause = lastLevelCm;
         firstCycleDone = true;   // la pausa de 10 min empieza ahora
         state = ST_IDLE;
-        Serial.println(F("Vaciado completo: nivel en 42 cm"));
+        Serial.println(F("Vaciado completo: nivel <= 45 cm"));
         return;
       }
 
@@ -989,11 +1052,11 @@ void updateControl() {
 
   // Control por nivel ultrasonico (revisado cada LEVEL_INTERVAL_MS):
   // - nivel < 40 cm                    -> bomba OFF
-  // - nivel entre 40 y 45 cm           -> riego por ciclos
-  // - nivel >= 45 cm (emergencia)      -> vaciado continuo hasta 42 cm
+  // - nivel entre 40 y 47 cm           -> riego por ciclos
+  // - nivel >= 48 cm (emergencia)      -> vaciado continuo hasta 45 cm
   //   (se atiende arriba, incluso con el switch de seguridad activo)
   const float minLevel = calib.levelLowCm;   // 40 cm por defecto
-  const float maxLevel = calib.levelHighCm;  // 45 cm por defecto
+  const float maxLevel = calib.levelHighCm;  // 47 cm por defecto
 
   // Temperatura muy alta (> 28 C): no bombear.
   if (lastTempC > 28.0) {

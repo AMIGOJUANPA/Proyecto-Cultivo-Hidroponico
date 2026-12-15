@@ -74,6 +74,18 @@ bool enviarTelegram(const String& texto) {
   return ok;
 }
 
+// Extrae el valor de un campo "|CLAVE=valor" de la linea recibida del Mega.
+String campoUART(const String& linea, const String& clave) {
+  String patron = "|";
+  patron += clave;
+  patron += "=";
+  int ini = linea.indexOf(patron);
+  if (ini < 0) return "";
+  ini += patron.length();
+  int fin = linea.indexOf('|', ini);
+  return (fin < 0) ? linea.substring(ini) : linea.substring(ini, fin);
+}
+
 // ============================================================
 //  PROCESAR MENSAJE DEL MEGA
 // ============================================================
@@ -90,20 +102,36 @@ void procesarLineaMega(String linea) {
   }
 
   if (linea.startsWith(F("BOMBA:"))) {
-    // Formato esperado: BOMBA:1|riego  o  BOMBA:0|apagada
+    // Formato nuevo: BOMBA:1|N=45.2|T=24.5|EC=1250|M=motivo
+    // Formato anterior: BOMBA:1|motivo
     bool encendida = linea.startsWith(F("BOMBA:1"));
-    int barra = linea.indexOf('|');
-    String motivo = (barra >= 0) ? linea.substring(barra + 1) : String("");
+    String nivel  = campoUART(linea, "N");
+    String temp   = campoUART(linea, "T");
+    String ec     = campoUART(linea, "EC");
+    String motivo = campoUART(linea, "M");
+
+    if (nivel.length() == 0 && motivo.length() == 0) {
+      // Compatibilidad con el formato anterior "BOMBA:1|motivo"
+      int barra = linea.indexOf('|');
+      if (barra >= 0) {
+        String resto = linea.substring(barra + 1);
+        if (resto.indexOf('=') < 0) motivo = resto;
+      }
+    }
+    if (nivel.length() == 0) nivel = "---";
+    if (nivel == "--") nivel = "---";
+    if (motivo.length() == 0) motivo = "sin dato";
 
     String msg;
-    if (encendida) {
-      msg = F("🚿 BOMBA ENCENDIDA\n");
-      msg += F("Motivo: ") + motivo + F("\n");
-      msg += F("⏱️ Ciclo: 50s ON / 5min OFF (config.h)");
-    } else {
-      msg = F("⏹️ BOMBA APAGADA\n");
-      msg += F("Motivo: ") + motivo;
+    msg = F("🧪 HIDROPONIA - Estado de bomba\n");
+    msg += F("• Nivel actual: ") + nivel + F(" cm\n");
+    msg += F("• BOMBA: ") + (encendida ? F("ENCENDIDA") : F("APAGADA")) + F("\n");
+    msg += F("• Razón: ") + motivo + F("\n");
+    if (temp.length() > 0 || ec.length() > 0) {
+      msg += F("• Temp: ") + (temp.length() > 0 ? temp : String("--")) + F(" C");
+      msg += F(" | EC: ") + (ec.length() > 0 ? ec : String("--")) + F(" uS/cm\n");
     }
+    msg += F("• Config: 50s ON / 5min OFF (config.h)");
     enviarTelegram(msg);
     return;
   }
