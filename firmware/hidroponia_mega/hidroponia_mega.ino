@@ -28,8 +28,20 @@
 #include <string.h>
 #include <ctype.h>
 #include <math.h>
+#include <SoftwareSerial.h>
 
 #include "config.h"
+
+// ============================================================
+//  COMUNICACIÓN CON ESP32 (RX/TX)
+// ============================================================
+// SoftwareSerial en D2 (RX) y D3 (TX) del Mega para hablar con el ESP32.
+// D2 (Mega) <- TX del ESP32 (GPIO16)
+// D3 (Mega) -> RX del ESP32 (GPIO15)  [recomendado divisor 1kΩ+2kΩ a 3.3V]
+// GND común entre ambos.
+#define PIN_ESP32_RX 2
+#define PIN_ESP32_TX 3
+SoftwareSerial esp32Serial(PIN_ESP32_RX, PIN_ESP32_TX);
 
 // ============================================================
 //  OBJETOS
@@ -301,6 +313,10 @@ void setup() {
   Serial.begin(SERIAL_BAUD);
   Serial.setTimeout(1000);
   delay(50);
+
+  // Iniciar SoftwareSerial hacia el ESP32 (D2/D3, 115200 baud)
+  esp32Serial.begin(115200);
+  esp32Serial.println(F("MEGA:INICIADO"));
 
   Serial.println();
   Serial.println(F("=== HIDROPONIA MEGA ==="));
@@ -779,6 +795,15 @@ float convertEC(float voltage, float tempC) {
 // ============================================================
 //  CONTROL DE BOMBA
 // ============================================================
+// Envía señal al ESP32 cada vez que cambia el estado de la bomba.
+// Formato: "BOMBA:1|motivo" (encendida) o "BOMBA:0|motivo" (apagada).
+void enviarSenalBombaEsp32(const char* estado, const char* motivo) {
+  esp32Serial.print(F("BOMBA:"));
+  esp32Serial.print(estado);
+  esp32Serial.print(F("|"));
+  esp32Serial.println(motivo);
+}
+
 void pumpOn() {
   if (pumpRunning) return;
   if (faultFlags) return;
@@ -787,13 +812,17 @@ void pumpOn() {
   pumpRunning = true;
   pumpStart = millis();
   lowLevelCandidate = false;
+  enviarSenalBombaEsp32("1", "riego");
 }
 
 void pumpOff() {
   bool wasRunning = pumpRunning;
   digitalWrite(PIN_RELAY, relayOffLevel());
   pumpRunning = false;
-  if (wasRunning) pumpStop = millis();
+  if (wasRunning) {
+    pumpStop = millis();
+    enviarSenalBombaEsp32("0", "apagada");
+  }
 }
 
 void failSafe() {
