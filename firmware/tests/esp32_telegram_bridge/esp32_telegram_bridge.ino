@@ -38,14 +38,15 @@
  *   3. CHAT_ID (tu ID numérico; usar @userinfobot en Telegram)
  *
  * SI NO CONECTA AL WiFi, revisar en este orden:
- *   - El ESP32 SOLO usa WiFi de 2.4 GHz. Si la red es de 5 GHz (o el router
- *     usa el mismo nombre para 2.4 y 5 GHz con "band steering"), no conecta.
- *     Crear/activar una red 2.4 GHz separada y usar ese nombre.
+ *   - Si tu router emite 2.4 y 5 GHz con el MISMO nombre (SSID), este sketch
+ *     escaneará y se conectará automáticamente a la de 2.4 GHz (canal ≤ 14).
+ *   - Si el router tiene NOMBRES DISTINTOS para 2.4 y 5 GHz, pon el nombre de
+ *     la red de 2.4 GHz en WIFI_SSID.
  *   - Usar seguridad WPA2-PSK. Algunos routers en "WPA3 only" no conectan.
  *   - SSID y clave exactos (sin espacios al final, respetar mayúsculas).
  *   - Router con DHCP activo y sin filtrado MAC.
- *   - Al encender, este sketch imprime un ESCANEO de redes 2.4 GHz.
- *     Si tu red no aparece ahí, el problema es la banda/nombre, no la clave.
+ *   - Al encender, este sketch imprime un ESCANEO de redes; fijate en el
+ *     canal que aparece: ≤ 14 = 2.4 GHz, > 14 = 5 GHz.
  */
 
 #include <WiFi.h>
@@ -69,6 +70,10 @@ UniversalTelegramBot bot(BOT_TOKEN, client);
 
 // Buffer para armar líneas recibidas del Mega
 String rxLine = "";
+
+// Variables para guardar el canal 2.4 GHz encontrado durante el escaneo
+int canal24Seleccionado = -1;  // Canal válido ≤ 14, o -1 si no hay 2.4 GHz
+int rssi24Mejor = -1000;       // Mejor señal recibida de las redes 2.4 GHz
 
 // ============================================================
 //  TELEGRAM
@@ -151,7 +156,7 @@ String campoUART(const String& linea, const String& clave) {
 }
 
 // ============================================================
-//  WiFi: diagnóstico y conexión
+//  WiFi: escaneo y conexión FORZADA a 2.4 GHz
 // ============================================================
 const char* wifiStatusName(wl_status_t s) {
   switch (s) {
@@ -166,108 +171,56 @@ const char* wifiStatusName(wl_status_t s) {
   }
 }
 
-// Escanea y muestra las redes visibles. El ESP32 solo ve redes de 2.4 GHz:
-// si la red del usuario no aparece aqui, es de 5 GHz, esta oculta o el
-// nombre no coincide exactamente.
-void escanearRedes() {
-  Serial.println("[WiFi] Escaneando redes 2.4 GHz...");
+// Escanea redes y busca la configurada (WIFI_SSID) preferentemente en 2.4 GHz.
+// Si la encuentra en 2.4 (canal ≤ 14), guarda el canal y la RSSI para conectar después.
+// Si solo hay 5 GHz, avisa pero no conecta forzadamente (deja que intente normal).
+void escanearRedesPrioridad24() {
+  Serial.println("[WiFi] Escaneando redes para priorizar 2.4 GHz...");
   int n = WiFi.scanNetworks(false, true);  // incluir ocultas
   if (n <= 0) {
     Serial.println("[WiFi] No se encontro ninguna red. Revisar antena/router.");
+    canal24Seleccionado = -1;
+    rssi24Mejor = -1000;
     return;
   }
 
-  bool encontrada = false;
+  canal24Seleccionado = -1;
+  rssi24Mejor = -1000;
+
+  // Recorremos todos los resultados
   for (int i = 0; i < n; i++) {
     String ssid = WiFi.SSID(i);
-    if (ssid.length() == 0) ssid = "(oculta)";
-    if (WiFi.SSID(i) == WIFI_SSID) encontrada = true;
+    if (ssid == WIFI_SSID) {
+      int canal = WiFi.channel(i);
+      int rssi = WiFi.RSSI(i);
+      bool es24 = (canal <= 14);
+      Serial.print("  Found SSID=");
+      Serial.print(ssid);
+      Serial.print(" canal=");
+      Serial.print(canal);
+      Serial.print(" RSSI=");
+      Serial.print(rssi);
+      Serial.print(" es24=");
+      Serial.println(es24);
 
-    Serial.print("  ");
-    Serial.print(i + 1);
-    Serial.print(") ");
-    Serial.print(ssid);
-    Serial.print("  RSSI ");
-    Serial.print(WiFi.RSSI(i));
-    Serial.print(" dBm  canal ");
-    Serial.print(WiFi.channel(i));
-    Serial.print("  ");
-    Serial.println(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "abierta" : "con clave");
-  }
-
-  Serial.print("[WiFi] Red configurada \"");
-  Serial.print(WIFI_SSID);
-  Serial.print("\": ");
-  Serial.println(encontrada ? "VISIBLE en 2.4 GHz" : "NO aparece (revisar banda/nombre)");
-}
-
-void conectarWiFi() {
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-  WiFi.disconnect(false);
-  delay(200);
-
-  Serial.print("[WiFi] SSID: \"");
-  Serial.print(WIFI_SSID);
-  Serial.print("\" (");
-  Serial.print(strlen(WIFI_SSID));
-  Serial.println(" caracteres)");
-  Serial.print("[WiFi] Clave: ");
-  Serial.print(strlen(WIFI_PASS));
-  Serial.println(" caracteres (no se muestra)");
-
-  escanearRedes();
-
-  Serial.print("[WiFi] Conectando a \"");
-  Serial.print(WIFI_SSID);
-  Serial.println("\"...");
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-
-  unsigned long inicio = millis();
-  wl_status_t ultimo = WL_IDLE_STATUS;
-  while (WiFi.status() != WL_CONNECTED &&
-         millis() - inicio < 60000UL) {
-    wl_status_t st = WiFi.status();
-    if (st != ultimo) {
-      Serial.println();
-      Serial.print("[WiFi] Estado: ");
-      Serial.println(wifiStatusName(st));
-      ultimo = st;
+      // Si es 2.4 GHz y tiene mejor señal que la actual, guardarla
+      if (es24 && rssi > rssi24Mejor) {
+        rssi24Mejor = rssi;
+        canal24Seleccionado = canal;
+      }
     }
-    Serial.print('.');
-    delay(500);
   }
-  Serial.println();
 
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("[WiFi] CONECTADO");
-    Serial.print("  IP: ");
-    Serial.println(WiFi.localIP());
-    Serial.print("  Gateway: ");
-    Serial.println(WiFi.gatewayIP());
-    Serial.print("  Mascara: ");
-    Serial.println(WiFi.subnetMask());
-    Serial.print("  DNS: ");
-    Serial.println(WiFi.dnsIP());
-    Serial.print("  Canal: ");
-    Serial.print(WiFi.channel());
-    Serial.print("  RSSI: ");
-    Serial.print(WiFi.RSSI());
+  // Mostrar resultado
+  if (canal24Seleccionado >= 0) {
+    Serial.print("[WiFi] Red 2.4 GHz seleccionada: canal ");
+    Serial.print(canal24Seleccionado);
+    Serial.print(" RSSI ");
+    Serial.print(rssi24Mejor);
     Serial.println(" dBm");
-    Serial.print("  MAC STA: ");
-    Serial.println(WiFi.macAddress());
-
-    client.setInsecure();
-    enviarTelegram(" ESP32 conectado. Escuchando al MEGA por UART2 (GPIO16/GPIO17).");
   } else {
-    Serial.print("[WiFi] FALLO. Estado final: ");
-    Serial.println(wifiStatusName(WiFi.status()));
-    Serial.println("[WiFi] Revisar:");
-    Serial.println("  1) Red de 2.4 GHz (el ESP32 no usa 5 GHz).");
-    Serial.println("  2) Seguridad WPA2-PSK (WPA3-only puede fallar).");
-    Serial.println("  3) SSID y clave exactos, sin espacios extra.");
-    Serial.println("  4) DHCP activo y sin filtrado MAC en el router.");
-    Serial.println("  5) Si el escaneo no mostro tu red, es de 5 GHz u oculta.");
+    Serial.println("[WiFi] No hay red 2.4 GHz visible con este SSID. Solo 5 GHz disponible.");
+    Serial.println("[WiFi] El sketch intentará conectar normalmente; puede conectar a 5 GHz o fallar.");
   }
 }
 
@@ -286,6 +239,10 @@ void setup() {
   Serial2.begin(115200, SERIAL_8N1, 16, 17);
   Serial.println("UART2 iniciado: RX=GPIO16, TX=GPIO17 @ 115200");
 
+  // Paso 1: Escaneo para elegir 2.4 GHz si está disponible
+  escanearRedesPrioridad24();
+
+  // Paso 2: Conexión
   conectarWiFi();
 }
 
@@ -324,3 +281,94 @@ void loop() {
 
   delay(5);
 }
+
+// ============================================================
+//  CONEXIÓN WiFi
+// ============================================================
+void conectarWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.disconnect(false);
+  delay(200);
+
+  Serial.print("[WiFi] SSID configurado: \"");
+  Serial.print(WIFI_SSID);
+  Serial.print("\" (");
+  Serial.print(strlen(WIFI_SSID));
+  Serial.println(" caracteres)");
+
+  // Si tenemos un canal 2.4 GHz elegido, intentamos conectar con él forzadamente.
+  // Si no (canal24Seleccionado == -1), conectamos normalmente y dejamos que el
+  // WiFi elija (puede ser 5 GHz).
+  if (canal24Seleccionado >= 0) {
+    Serial.print("[WiFi] Conectando a 2.4 GHz con canal forzado ");
+    Serial.println(canal24Seleccionado);
+    WiFi.begin(WIFI_SSID, WIFI_PASS, canal24Seleccionado);
+  } else {
+    Serial.println("[WiFi] Sin canal 2.4 GHz definido; conectando automáticamente.");
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
+  }
+
+  unsigned long inicio = millis();
+  wl_status_t ultimo = WL_IDLE_STATUS;
+  while (WiFi.status() != WL_CONNECTED &&
+         millis() - inicio < 60000UL) {
+    wl_status_t st = WiFi.status();
+    if (st != ultimo) {
+      Serial.println();
+      Serial.print("[WiFi] Estado: ");
+      Serial.println(wifiStatusName(st));
+      ultimo = st;
+    }
+    Serial.print('.');
+    delay(500);
+  }
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("[WiFi] CONECTADO");
+    Serial.print("  IP: ");
+    Serial.println(WiFi.localIP());
+    Serial.print("  Gateway: ");
+    Serial.println(WiFi.gatewayIP());
+    Serial.print("  Mascara: ");
+    Serial.println(WiFi.subnetMask());
+    Serial.print("  DNS: ");
+    Serial.println(WiFi.dnsIP());
+    Serial.print("  Canal: ");
+    Serial.print(WiFi.channel());
+    Serial.print("  RSSI: ");
+    Serial.print(WiFi.RSSI());
+    Serial.println(" dBm");
+    // Confirmar si efectivamente es 2.4 GHz
+    if (WiFi.channel() <= 14) {
+      Serial.println("[WiFi] Confirmado: RED 2.4 GHz activa");
+    } else {
+      Serial.println("[WiFi] ADVERTENCIA: Conectado a 5 GHz.");
+    }
+    Serial.print("  MAC STA: ");
+    Serial.println(WiFi.macAddress());
+
+    client.setInsecure();
+    enviarTelegram(" ESP32 conectado. Escuchando al MEGA por UART2 (GPIO16/GPIO17).");
+  } else {
+    Serial.print("[WiFi] FALLO. Estado final: ");
+    Serial.println(wifiStatusName(WiFi.status()));
+    Serial.println("[WiFi] Revisar:");
+    Serial.println("  1) Si router tiene 2.4 y 5 con MISMO nombre, este sketch elegira la 2.4 automáticamente.");
+    Serial.println("  2) Si el problema persiste, ingresar al router y crear una red 2.4 GHz con nombre distinto (ej. Casa_2.4).");
+    Serial.println("  3) Seguridad WPA2-PSK (WPA3-only puede fallar).");
+    Serial.println("  4) SSID y clave exactos, sin espacios extra.");
+    Serial.println("  5) DHCP activo y sin filtrado MAC en el router.");
+  }
+}
+
+// ============================================================
+//  SETUP
+// ============================================================
+// (Setup code moved to top; see setup() above)
+
+// ============================================================
+//  LOOP
+// ============================================================
+// (Loop code moved to top; see loop() above)
