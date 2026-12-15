@@ -5,27 +5,28 @@
  *        en Arduino IDE > Herramientas > Placa).
  *
  * Qué hace:
- *   - Escucha por su UART0 (Serial: GPIO3 = RX, GPIO1 = TX) los mensajes
+ *   - Escucha por su UART2 (Serial2: GPIO16 = RX, GPIO17 = TX) los mensajes
  *     que le envía el Arduino MEGA:
  *       "MEGA:INICIADO"
  *       "BOMBA:1|riego"
  *       "BOMBA:0|apagada"
  *   - Al recibir un cambio de bomba, envía un mensaje a Telegram al iPhone.
+ *   - UART0 (Serial USB) queda libre solo para depuración/carga.
  *
- * Cableado (Mega D2/D3 <-> ESP32 GPIO1/GPIO3):
- *   ESP32 GPIO1 (TX)  -> Mega D2 (SoftwareSerial RX)
- *   ESP32 GPIO3 (RX)  <- Mega D3 (SoftwareSerial TX)
- *                        OJO: Mega TX es 5V. Usar divisor 1kΩ + 2kΩ:
- *                        D3 ---[1kΩ]---+--- GPIO3
- *                                      |
- *                                    [2kΩ]
- *                                      |
- *                                     GND
+ * Cableado (Mega D2/D3 <-> ESP32 UART2 GPIO16/GPIO17):
+ *   ESP32 GPIO17 (TX2) -> Mega D2 (SoftwareSerial RX)
+ *   ESP32 GPIO16 (RX2) <- Mega D3 (SoftwareSerial TX)
+ *                         OJO: Mega TX es 5V. Usar divisor 1kΩ + 2kΩ:
+ *                         D3 ---[1kΩ]---+--- GPIO16
+ *                                       |
+ *                                     [2kΩ]
+ *                                       |
+ *                                      GND
  *   GND Mega <-> GND ESP32 (común)
  *
- * ⚠️ Al flashear el ESP32 por USB, desconectar el cable del Mega al GPIO3
- *    (el USB-UART de la placa también escribe en RX0 y puede interferir).
- *    Alimentación: USB para el ESP32 (o 5V/VIN según placa), GND común.
+ * Ventaja: UART2 no está conectado al chip USB; no interfiere al flashear
+ * ni al usar el Monitor Serie del ESP32.
+ * Alimentación: USB para el ESP32 (o 5V/VIN según placa), GND común.
  *
  * Librerías (Gestor de Librerías de Arduino IDE):
  *   - UniversalTelegramBot (Mike Kazantsev)
@@ -115,12 +116,16 @@ void procesarLineaMega(String linea) {
 //  SETUP
 // ============================================================
 void setup() {
-  // UART0: GPIO3 = RX (recibe del Mega), GPIO1 = TX
+  // UART0 (Serial): solo depuración por USB / Monitor Serie
   Serial.begin(115200);
   delay(500);
 
   Serial.println();
   Serial.println(F("=== ESP32: Puente MEGA <-> Telegram ==="));
+
+  // UART2: GPIO16 = RX (recibe del Mega), GPIO17 = TX
+  Serial2.begin(115200, SERIAL_8N1, 16, 17);
+  Serial.println(F("UART2 iniciado: RX=GPIO16, TX=GPIO17 @ 115200"));
 
   // WiFi
   Serial.print(F("Conectando a WiFi: "));
@@ -140,7 +145,7 @@ void setup() {
     Serial.print(F("WiFi OK. IP: "));
     Serial.println(WiFi.localIP());
     client.setInsecure();  // Prueba rápida; para producción usar certificado raíz
-    enviarTelegram(F("🔌 ESP32 conectado. Escuchando al MEGA por GPIO1/GPIO3."));
+    enviarTelegram(F("🔌 ESP32 conectado. Escuchando al MEGA por UART2 (GPIO16/GPIO17)."));
   } else {
     Serial.println(F("WiFi FALLIDA. Se reintenta en loop."));
   }
@@ -160,9 +165,9 @@ void loop() {
     }
   }
 
-  // Leer bytes del Mega por UART0 (GPIO3 RX)
-  while (Serial.available() > 0) {
-    char c = (char)Serial.read();
+  // Leer bytes del Mega por UART2 (GPIO16 RX)
+  while (Serial2.available() > 0) {
+    char c = (char)Serial2.read();
     if (c == '\n') {
       procesarLineaMega(rxLine);
       rxLine = "";

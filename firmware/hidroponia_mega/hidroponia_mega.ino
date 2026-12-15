@@ -36,8 +36,8 @@
 //  COMUNICACIÓN CON ESP32 (RX/TX)
 // ============================================================
 // SoftwareSerial en D2 (RX) y D3 (TX) del Mega para hablar con el ESP32.
-// D2 (Mega) <- TX del ESP32 (GPIO16)
-// D3 (Mega) -> RX del ESP32 (GPIO15)  [recomendado divisor 1kΩ+2kΩ a 3.3V]
+// D2 (Mega) <- TX2 del ESP32 (GPIO17)
+// D3 (Mega) -> RX2 del ESP32 (GPIO16)  [recomendado divisor 1kΩ+2kΩ a 3.3V]
 // GND común entre ambos.
 #define PIN_ESP32_RX 2
 #define PIN_ESP32_TX 3
